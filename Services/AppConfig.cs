@@ -111,6 +111,9 @@ public sealed class AppConfig
     /// <summary>开机自动启动。</summary>
     public bool RunAtStartup { get; set; }
 
+    /// <summary>手动启动常驻实例时，直接进入托盘。</summary>
+    public bool StartMinimizedToTray { get; set; }
+
     /// <summary>界面语言：auto（跟随系统）/ zh / en。</summary>
     public string Language { get; set; } = "auto";
 

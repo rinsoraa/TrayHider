@@ -51,8 +51,6 @@ public partial class MainWindow : Window
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         WindowChrome.Apply(this);
-        _trayViewModel.Start();
-        _windowViewModel.Start();
     }
 
     private void MainWindow_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)

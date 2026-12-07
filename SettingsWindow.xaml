@@ -189,6 +189,24 @@
                             </Grid>
 
                             <Border Height="1" Background="{DynamicResource App.Divider}" Margin="14,0" />
+                            <Grid Margin="14,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Title]}" />
+                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Description]}"
+                                               Margin="0,3,0,0" TextWrapping="Wrap"
+                                               FontSize="{DynamicResource App.FontSize.Caption}"
+                                               Foreground="{DynamicResource App.TextTertiary}" />
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}"
+                                          AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Title]}"
+                                          IsChecked="{Binding StartMinimizedToTray, Mode=TwoWay}" />
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="14,0" />
 
                             <!-- 隐藏自身托盘图标 -->
                             <Grid Margin="14,12">

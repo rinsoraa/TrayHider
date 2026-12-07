@@ -18,30 +18,30 @@ namespace TrayHider.Interop;
 /// 说明：本类只负责"读取"枚举数据。真正的隐藏/显示由 TrayIconController
 /// 通过 Shell_NotifyIcon 的 NIF_STATE/NIS_HIDDEN 完成（跨进程、立即生效，且保留程序自己的回调）。
 /// </summary>
-internal sealed class TrayIconReader
+internal sealed class TrayIconReader(string registryPath = TrayIconReader.RegistryPath)
 {
     internal const string RegistryPath = @"Control Panel\NotifyIconSettings";
 
     /// <summary>读取全部注册过的托盘图标条目。默认不读取 IconSnapshot，避免高频大对象分配。</summary>
-    public IReadOnlyList<TrayIconEntry> ReadAll(bool includeIconSnapshot = false)
+    public bool TryReadAll(out IReadOnlyList<TrayIconEntry> entries, out string error, bool requireIdentity = false)
     {
         var results = new List<TrayIconEntry>();
-
         try
         {
-            using var root = Registry.CurrentUser.OpenSubKey(RegistryPath);
-            if (root == null) return results;
+            using var root = Registry.CurrentUser.OpenSubKey(registryPath) ?? throw new IOException(registryPath);
+            var subKeys = root.GetSubKeyNames();
 
-            foreach (var subKeyName in root.GetSubKeyNames())
+            foreach (var subKeyName in subKeys)
             {
-                using var key = root.OpenSubKey(subKeyName);
-                if (key == null) continue;
+                using var key = root.OpenSubKey(subKeyName) ?? throw new IOException(root.Name + @"\" + subKeyName);
 
                 var rawPath = key.GetValue("ExecutablePath") as string;
-                if (string.IsNullOrWhiteSpace(rawPath)) continue;
-
-                var resolved = ResolveExecutablePath(rawPath);
-                if (string.IsNullOrEmpty(resolved)) continue;
+                var resolved = ResolveExecutablePath(rawPath ?? string.Empty);
+                if (string.IsNullOrEmpty(resolved))
+                {
+                    if (requireIdentity) throw new InvalidDataException(key.Name + @"\ExecutablePath");
+                    continue;
+                }
 
                 var entry = new TrayIconEntry
                 {
@@ -50,37 +50,35 @@ internal sealed class TrayIconReader
                     Uid = ReadUid(key),
                     ToolTip = key.GetValue("InitialTooltip") as string ?? string.Empty,
                     Publisher = key.GetValue("Publisher") as string ?? string.Empty,
-                    IconGuid = key.GetValue("IconGuid") as string ?? string.Empty,
-                    IconSnapshot = includeIconSnapshot ? ReadIconSnapshot(key) : null
+                    IconGuid = key.GetValue("IconGuid") as string ?? string.Empty
                 };
+                if (requireIdentity && !TrayIconController.TryCreateIdentity(entry.Uid, entry.IconGuid, out _))
+                    throw new InvalidDataException(key.Name + @"\UID / IconGuid");
 
                 var promoted = key.GetValue("IsPromoted");
                 entry.IsPromoted = promoted == null ? null : Convert.ToInt32(promoted) != 0;
 
                 results.Add(entry);
             }
+            if (requireIdentity && !subKeys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(root.GetSubKeyNames()))
+                throw new IOException(root.Name);
+            entries = results;
+            error = string.Empty;
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
-            // 读取失败时返回已收集的部分
+            entries = Array.Empty<TrayIconEntry>();
+            error = ex.Message;
+            return false;
         }
-
-        return results;
     }
 
     /// <summary>读取 UID（NOTIFYICONDATA 的 uID 标识）。</summary>
     private static uint? ReadUid(RegistryKey key)
     {
-        try
-        {
-            var value = key.GetValue("UID");
-            if (value == null) return null;
-            return Convert.ToUInt32(value);
-        }
-        catch
-        {
-            return null;
-        }
+        var value = key.GetValue("UID");
+        return value switch { null => null, int dword => unchecked((uint)dword), _ => Convert.ToUInt32(value) };
     }
 
     /// <summary>仅在首次隐藏、恢复或需要图标兜底时读取 IconSnapshot。</summary>

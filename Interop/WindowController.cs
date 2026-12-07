@@ -410,7 +410,7 @@ internal static class WindowController
     }
 
     /// <summary>取进程可执行文件完整路径。权限不足时返回空串（调用方会用默认图标兜底）。</summary>
-    private static string GetProcessImagePath(int processId)
+    internal static string GetProcessImagePath(int processId)
     {
         const uint ProcessQueryLimitedInformation = 0x1000;
 

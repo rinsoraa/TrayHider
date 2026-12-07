@@ -175,7 +175,13 @@ public partial class App : Application
 
         // 用隐藏窗口承载全局快捷键消息
         _mainWindow.SourceInitialized += MainWindow_SourceInitialized;
-        _mainWindow.Show();
+        if (_config.StartMinimizedToTray || e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
+            new WindowInteropHelper(_mainWindow).EnsureHandle();
+        else
+            _mainWindow.Show();
+
+        _viewModel.Start();
+        _windowViewModel.Start(_mainWindow.IsVisible);
 
         // 监听"再次双击 exe"的唤出请求（事件在主窗口创建之后启动监听线程，
         // 事件对象本身已在更早的 OnStartup 开头创建好，尽量缩短"探测不到"的窗口期）
@@ -198,12 +204,6 @@ public partial class App : Application
             if (_mainWindow is { IsVisible: false }) MemoryTrimmer.TrimIdle(aggressive: true);
         };
         _idleTrimTimer.Start();
-
-        // --minimized 由开机自启传入，直接缩到托盘
-        if (e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase)))
-        {
-            _mainWindow.Hide();
-        }
 
         WatchSystemTheme();
     }
@@ -632,24 +632,8 @@ public partial class App : Application
                 break;
 
             case HotkeyActions.ToggleTrayIcons:
-                ToggleAllTrayIcons();
+                _viewModel?.ToggleAllTrayIcons();
                 break;
-        }
-    }
-
-    /// <summary>托盘图标一键切换：还有可见的就全部隐藏，否则全部恢复。</summary>
-    private void ToggleAllTrayIcons()
-    {
-        if (_viewModel == null) return;
-
-        var anyVisible = _viewModel.Icons.Any(i => !i.IsHidden && i.IsRunning);
-        if (anyVisible)
-        {
-            _viewModel.HideAll();
-        }
-        else
-        {
-            _viewModel.RestoreAll();
         }
     }
 

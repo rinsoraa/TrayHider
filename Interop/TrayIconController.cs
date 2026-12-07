@@ -134,9 +134,7 @@ internal static class TrayIconController
     }
 
     /// <summary>
-    /// 该图标当前是否正显示在通知区域（文档化只读 API Shell_NotifyIconGetRect）。
-    /// 判定依据：Shell 返回 S_OK 且矩形非空 = 正在显示；返回任何错误（含图标在溢出面板里、
-    /// 或已被隐藏/删除）= 未显示。实测：置位 NIS_HIDDEN 后本调用立即变为失败、清除后立即恢复。
+    /// Shell 当前能否提供图标的非空屏幕矩形。用户操作溢出面板时，布局坐标可能滞后于状态变更。
     /// </summary>
     public static bool IsIconDisplayed(IntPtr hWnd, TrayIconIdentity identity)
     {
@@ -175,11 +173,11 @@ internal static class TrayIconController
     /// 同一窗口只投递一次，避免重复重建。
     /// </summary>
     /// <returns>成功投递的窗口数；0 表示没找到可投递的窗口（如进程已退出或权限被拦）。</returns>
-    public static int RequestTrayRebuild(string processName, IntPtr knownWindow = default)
+    public static int RequestTrayRebuild(string processName, IntPtr knownWindow = default, int processId = 0)
     {
         if (WmTaskbarCreated == 0) return 0;
 
-        var pids = GetProcessIds(processName);
+        var pids = processId > 0 ? new HashSet<int> { processId } : GetProcessIds(processName);
         if (pids.Count == 0) return 0;
 
         var posted = 0;
@@ -192,7 +190,7 @@ internal static class TrayIconController
             if (PostMessage(hwnd, WmTaskbarCreated, IntPtr.Zero, IntPtr.Zero)) posted++;
         }
 
-        if (knownWindow != IntPtr.Zero) Post(knownWindow);
+        if (knownWindow != IntPtr.Zero && (processId == 0 || GetWindowProcessId(knownWindow) == processId)) Post(knownWindow);
         EnumerateProcessWindows(pids, Post, includeChildren: true);
         return posted;
     }
@@ -253,20 +251,26 @@ internal static class TrayIconController
     /// 覆盖顶级窗口（EnumWindows）与消息专用窗口（HWND_MESSAGE）。
     /// </summary>
     public static IntPtr FindTrayWindow(string processName, TrayIconIdentity identity)
+        => FindTrayWindow(GetProcessIds(processName), identity);
+
+    public static IntPtr FindTrayWindow(int processId, TrayIconIdentity identity, bool requireComplete = false)
+        => FindTrayWindow(new HashSet<int> { processId }, identity, requireComplete);
+
+    private static IntPtr FindTrayWindow(HashSet<int> pids, TrayIconIdentity identity, bool requireComplete = false)
     {
-        var pids = GetProcessIds(processName);
         if (pids.Count == 0) return IntPtr.Zero;
 
         var trayCandidates = new List<IntPtr>();
         var otherCandidates = new List<IntPtr>();
 
-        EnumerateProcessWindows(pids, hwnd =>
+        var complete = EnumerateProcessWindows(pids, hwnd =>
         {
             var cls = GetClassNameOf(hwnd);
             if (IsSystemInjectedClass(cls)) return;   // 排除 IME 等系统注入窗口
             if (IsTrayIconClass(cls)) trayCandidates.Add(hwnd);
             else otherCandidates.Add(hwnd);
         });
+        if (requireComplete && !complete) throw new System.IO.IOException(nameof(EnumWindows));
 
         // 先探测托盘特征窗口，再遍历其余窗口
         foreach (var hwnd in trayCandidates)
@@ -389,11 +393,11 @@ internal static class TrayIconController
     /// 第 3 类只在"投递 TaskbarCreated"时打开：投递是异步的、代价极低，
     /// 多投一次不会有副作用；而探测图标时遍历子窗口会显著放大 NIM_MODIFY 次数，故默认关闭。
     /// </summary>
-    private static void EnumerateProcessWindows(HashSet<int> pids, Action<IntPtr> visit, bool includeChildren = false)
+    private static bool EnumerateProcessWindows(HashSet<int> pids, Action<IntPtr> visit, bool includeChildren = false)
     {
         var topLevel = includeChildren ? new List<IntPtr>() : null;
 
-        EnumWindows((hwnd, _) =>
+        var complete = EnumWindows((hwnd, _) =>
         {
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pids.Contains(pid))
@@ -413,7 +417,7 @@ internal static class TrayIconController
             messageWindow = FindWindowEx(HWND_MESSAGE, messageWindow, null, null);
         }
 
-        if (topLevel == null) return;
+        if (topLevel == null) return complete;
 
         foreach (var parent in topLevel)
         {
@@ -423,6 +427,7 @@ internal static class TrayIconController
                 return true;
             }, IntPtr.Zero);
         }
+        return complete;
     }
 
     private static HashSet<int> GetProcessIds(string processName)

@@ -10,6 +10,7 @@ void Check(bool ok, string name)
 var config = AppConfig.FromJson("""{"HotkeyModifiers":6,"HotkeyVirtualKey":81,"RunAtStartup":true,"HideSelfTrayIcon":true,"RebuildUnsupported":["LegacyProbe.exe"]}""");
 const string show = HotkeyActions.ShowMain, hide = HotkeyActions.ToggleHideWindow;
 Check(config.GetHotkey(show).Modifiers == 6 && config.GetHotkey(show).VirtualKey == 81, "custom legacy hotkey is migrated");
+Check(!config.StartMinimizedToTray, "older profiles still open the main window on manual startup");
 Check(config.RebuildUnsupported.SequenceEqual(new[] { "LegacyProbe", "WitchDrawer" }), "upgrade keeps learned programs and adds WitchDrawer");
 config.RebuildUnsupported.Remove("WitchDrawer");
 Check(!AppConfig.FromJson(config.ToJson()).RebuildUnsupported.Contains("WitchDrawer"), "migration does not re-add an unlearned program");
@@ -51,10 +52,12 @@ try
 {
     var path = System.IO.Path.Combine(scratch.FullName, "config.json");
     var stored = AppConfig.Load(path);
+    stored.StartMinimizedToTray = true;
     stored.HideSelfTrayIcon = true;
     stored.Save();
     stored = AppConfig.Load(path);
     Check(stored.HideSelfTrayIcon, "explicit profile persists and reloads");
+    Check(stored.StartMinimizedToTray && !stored.RunAtStartup, "start in the tray persists independently of Windows autostart");
     var original = System.IO.File.ReadAllText(path);
     stored.HideSelfTrayIcon = false;
     stored.Save();

@@ -24,6 +24,8 @@
   "Settings.Title": "设置",
   "Settings.Group.Startup": "启动与后台",
   "Settings.AutoStart.Title": "开机自动启动",
+  "Settings.StartInTray.Title": "启动时收起到托盘",
+  "Settings.StartInTray.Description": "打开应用时在后台运行。再次打开应用可唤出主窗口。",
   "Settings.AutoStart.Description": "登录 Windows 后自动在后台运行，并恢复上次的隐藏状态。",
   "Settings.HideSelfTray.Title": "隐藏本软件的托盘图标",
   "Settings.MinimizeToTray.Title": "关闭窗口时最小化到托盘",

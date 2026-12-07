@@ -24,6 +24,8 @@
   "Settings.Title": "Settings",
   "Settings.Group.Startup": "Startup & background",
   "Settings.AutoStart.Title": "Start with Windows",
+  "Settings.StartInTray.Title": "Start in the system tray",
+  "Settings.StartInTray.Description": "Run in the background when you open the app. Open it again to show the main window.",
   "Settings.AutoStart.Description": "Run in the background after signing in, restoring the last hidden state.",
   "Settings.HideSelfTray.Title": "Hide this app's tray icon",
   "Settings.MinimizeToTray.Title": "Minimize to tray when closing the window",

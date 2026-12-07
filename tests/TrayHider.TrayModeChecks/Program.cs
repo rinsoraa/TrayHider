@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using TrayHider.Interop;
 using TrayHider.Models;
 using TrayHider.Services;
@@ -11,7 +12,7 @@ using TrayHider.ViewModels;
 
 // 托盘隐藏方式的回归检查（不读写用户配置、不动任何真实应用的托盘图标）。
 //
-//   A. 非破坏性隐藏：直接调产品里的 MainViewModel.TryHideWithoutDeleting（反射，private static），
+//   A. 非破坏性隐藏：使用产品相同的 TrayIconController.TryHideByState，
 //      验证"Shell 里注册仍在（回调不会失效）、图标确实离开通知区域、清除状态后同一矩形回来"。
 //      全程只操作本检查进程自己 --host 起来的探针图标。
 //   B. 隐藏方式持久化：TrayHideMode 在 TrayIconEntry 上往返；旧 JSON 缺字段 → Delete（旧备份仍能恢复）。
@@ -65,6 +66,7 @@ internal static class Program
             CheckNonDestructiveHide(target.Value);
             CheckRestoreBlocked(target.Value);
             CheckHistoricalRowDoesNotReleasePending(target.Value, host!.Id);
+            CheckToggleSnapshot(target.Value, hostExe, host);
         }
         finally
         {
@@ -98,14 +100,106 @@ internal static class Program
         Check(IsRegistered(target), "探针图标已注册");
         Check(IsDisplayed(target), "探针图标当前显示在通知区域");
 
-        var hidden = (bool)InvokeTryHideWithoutDeleting(target.Hwnd, identity)!;
-        Check(hidden, "TryHideWithoutDeleting 返回 true");
+        Check(!TrayIconController.TryHideByState(target.Hwnd, new TrayIconIdentity(target.Uid ^ uint.MaxValue, null)),
+            "Shell 拒绝隐藏当前窗口未注册的 uID");
+        Check(TrayIconController.TryHideByState(target.Hwnd, identity), "Shell 接受原注册的隐藏请求");
         Check(IsRegistered(target), "隐藏后 Shell 里注册仍在（保留目标程序自己的回调）");
         Check(WaitForDisplayState(target, expected: false), "隐藏后图标不再显示在通知区域");
 
         var shown = (bool)InvokeController("TryShowByState", target.Hwnd, identity)!;
         Check(shown, "TryShowByState 清除状态位成功");
         Check(WaitForDisplayState(target, expected: true), "恢复后图标重新显示");
+    }
+
+    // 单个探针使用独立的枚举来源和内存配置，避免“全部切换”触及用户的其他图标。
+    private static void CheckToggleSnapshot(Target target, string hostExe, Process original)
+    {
+        var path = $@"Software\TrayHider.TrayModeChecks-{Guid.NewGuid():N}";
+        var config = new AppConfig();
+        using var vm = new MainViewModel(config, new TrayIconReader(path));
+        try
+        {
+            using (var root = Registry.CurrentUser.CreateSubKey(path))
+            {
+                vm.SetWindowVisible(false);
+                vm.Refresh();
+                using var row = root.CreateSubKey("1");
+                row.SetValue("ExecutablePath", hostExe);
+                row.SetValue("UID", (int)target.Uid);
+                // 集合通知同步发生在扫描中，嵌套切换不能再扫描或反向恢复。
+                vm.Icons.CollectionChanged += (_, _) => vm.ToggleAllTrayIcons();
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(target, false) && IsRegistered(target) && config.HiddenBackups.ContainsKey("1"),
+                    "后台新增的原生注册在第一次切换时隐藏");
+
+                var identity = new TrayIconIdentity(target.Uid, null);
+                Check(TrayIconController.TryShowByState(target.Hwnd, identity) && WaitForDisplayState(target, true),
+                    "模拟图标所有者重新显示原注册");
+                InvokePrivate(vm, "HideReappearedIcons");
+                Check(WaitForDisplayState(target, false) && IsRegistered(target) && config.HiddenBackups.ContainsKey("1"),
+                    "收到托盘新增项通知时，已有隐藏记录的原注册重新隐藏");
+
+                config.HiddenBackups["gone"] = new TrayIconEntry { SubKeyName = "gone", ExecutablePath = @"C:\THMissingOwner.exe", Uid = 1 };
+                using (var bad = root.CreateSubKey("2"))
+                {
+                    bad.SetValue("ExecutablePath", hostExe);
+                    bad.SetValue("UID", "bad uid");
+                }
+                vm.ToggleAllTrayIcons();
+                Check(!IsDisplayed(target) && IsRegistered(target) && config.HiddenBackups.Count == 2 && vm.Icons.Single().IsHidden,
+                    "部分读取失败保留图标原状、列表和离线备份");
+            }
+            Registry.CurrentUser.DeleteSubKeyTree(path);
+            vm.ToggleAllTrayIcons();
+            Check(!IsDisplayed(target) && config.HiddenBackups.Count == 2, "根键不可读时停止切换");
+
+            using var recovered = Registry.CurrentUser.CreateSubKey(path);
+            using (var row = recovered.CreateSubKey("1"))
+            {
+                row.SetValue("ExecutablePath", hostExe);
+                row.SetValue("UID", (int)target.Uid);
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(target, true) && IsRegistered(target) && config.HiddenBackups.Count == 0,
+                    "完整扫描恢复后能恢复原注册并清理真正的离线备份");
+                InvokePrivate(vm, "HideReappearedIcons");
+                Check(IsDisplayed(target) && config.HiddenBackups.Count == 0, "用户主动恢复后，迟到的托盘通知无效");
+                row.SetValue("ExecutablePath", Path.Combine(Path.GetTempPath(), "different-owner", Path.GetFileName(hostExe)));
+                vm.ToggleAllTrayIcons();
+                Check(vm.Icons.Count == 0 && IsDisplayed(target), "相同进程名和 UID 不能命中不同路径的图标");
+            }
+            recovered.DeleteSubKey("1");
+            config.HiddenBackups["gone"] = new TrayIconEntry { SubKeyName = "gone", ExecutablePath = @"C:\THMissingOwner.exe", Uid = 1 };
+            vm.ToggleAllTrayIcons();
+            Check(config.HiddenBackups.Count == 0, "成功枚举的空列表保留全部恢复语义");
+
+            using var current = recovered.CreateSubKey("1");
+            current.SetValue("ExecutablePath", hostExe);
+            current.SetValue("UID", (int)target.Uid);
+            vm.Refresh();
+            Check(vm.Icons.Single().ProcessId == original.Id, "扫描已缓存旧 owner");
+            original.Kill();
+            original.WaitForExit();
+            using var replacement = Process.Start(new ProcessStartInfo(hostExe, "--host") { UseShellExecute = false })!;
+            try
+            {
+                var live = WaitForProbeIcon(replacement.Id) ?? throw new Exception("重启的探针未注册");
+                vm.ToggleAllTrayIcons();
+                Check(vm.Icons.Single().ProcessId == replacement.Id && vm.Icons.Single().Hwnd == live.Hwnd &&
+                    WaitForDisplayState(live, false) && IsRegistered(live), "同名 owner 重启后首按隐藏新的原生注册");
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(live, true) && IsRegistered(live), "次按恢复同一 owner 的注册");
+            }
+            finally
+            {
+                if (!replacement.HasExited) replacement.Kill();
+                replacement.WaitForExit();
+            }
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+            if (!original.HasExited) InvokeController("TryShowByState", target.Hwnd, new TrayIconIdentity(target.Uid, null));
+        }
     }
 
     // ---------------------------------------------------------------- B
@@ -390,11 +484,6 @@ internal static class Program
 
     private static Type GetControllerType()
         => typeof(MainViewModel).Assembly.GetType("TrayHider.Interop.TrayIconController")!;
-
-    private static object? InvokeTryHideWithoutDeleting(IntPtr hwnd, TrayIconIdentity identity)
-        => typeof(MainViewModel)
-            .GetMethod("TryHideWithoutDeleting", BindingFlags.NonPublic | BindingFlags.Static)!
-            .Invoke(null, new object[] { hwnd, identity });
 
     private static object? InvokeController(string method, IntPtr hwnd, TrayIconIdentity identity)
         => GetControllerType()

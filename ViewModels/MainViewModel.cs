@@ -76,7 +76,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         SelfExecutablePath.Length == 0 ? string.Empty : Path.GetFileName(SelfExecutablePath);
 
     private readonly AppConfig _config;
-    private readonly TrayIconReader _reader = new();
+    private readonly TrayIconReader _reader;
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _backgroundGuardTimer;
     private readonly Dictionary<string, TrayIconItem> _iconsBySubKey = new(StringComparer.OrdinalIgnoreCase);
@@ -106,8 +106,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private DispatcherTimer? _persistTimer;
     private bool _persistDirty;
     private bool _isScanning;
+    private bool _isToggling;
     private bool _isRestoring;
     private bool _isMainWindowVisible;
+    private TrayAreaWatcher? _trayAreaWatcher;
+    private bool _started;
     private bool _sortDirty;
     private bool _hasInitialRefresh;
     private long _lastRefreshTicks;
@@ -123,9 +126,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     private Func<string>? _statusFactory;
 
-    public MainViewModel(AppConfig config)
+    public MainViewModel(AppConfig config) : this(config, new TrayIconReader()) { }
+
+    internal MainViewModel(AppConfig config, TrayIconReader reader)
     {
         _config = config;
+        _reader = reader;
 
         // 文案本地化：按配置里的语言偏好加载（幂等；App 之后再次 ApplyLanguage 不会重复触发）
         Loc.ApplyLanguage(_config.Language);
@@ -169,9 +175,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         // 迁移旧版配置（旧版仅存子键名）→ 补全图标信息
-        if (_config.HiddenKeys.Count > 0)
+        if (_config.HiddenKeys.Count > 0 && _reader.TryReadAll(out var all, out _, requireIdentity: true))
         {
-            var all = _reader.ReadAll();
             foreach (var key in _config.HiddenKeys)
             {
                 if (_hiddenBackups.ContainsKey(key)) continue;
@@ -277,6 +282,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public bool StartMinimizedToTray
+    {
+        get => _config.StartMinimizedToTray;
+        set
+        {
+            if (_config.StartMinimizedToTray == value) return;
+            _config.StartMinimizedToTray = value;
+            _config.Save();
+            OnPropertyChanged();
+        }
+    }
+
     public bool MinimizeToTrayOnClose
     {
         get => _config.MinimizeToTrayOnClose;
@@ -322,22 +339,27 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private void StartCore()
     {
         if (_disposed) return;
+        _started = true;
+        _trayAreaWatcher ??= new TrayAreaWatcher(Dispatcher.CurrentDispatcher, HideReappearedIcons);
 
         if (_isMainWindowVisible)
         {
             _refreshTimer.Start();
-            if (!_hasInitialRefresh) Refresh();
         }
         else
         {
             _backgroundGuardTimer.Start();
         }
+        if (!_hasInitialRefresh && (_isMainWindowVisible || _hiddenBackups.Count != 0)) Refresh();
+        _trayAreaWatcher.Update(_hiddenBackups.Count != 0);
     }
 
     public void Stop() => RunOnUiThread(StopCore);
 
     private void StopCore()
     {
+        _started = false;
+        _trayAreaWatcher?.Update(false);
         _refreshTimer.Stop();
         _backgroundGuardTimer.Stop();
         _persistTimer?.Stop();
@@ -373,18 +395,35 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     public void Refresh() => RunOnUiThread(RefreshCore);
 
-    private void RefreshCore()
+    private void RefreshCore() => TryRefreshCore(verifyTargets: false);
+
+    /// <summary>在按键时核对当前注册，再决定全部隐藏或全部恢复。窗口隐藏期间仍只运行低频守护。</summary>
+    public void ToggleAllTrayIcons() => RunOnUiThread(() =>
+    {
+        if (_disposed || _isScanning || _isToggling || GuardRestoreInProgress()) return;
+        _isToggling = true;
+        try
+        {
+            if (!TryRefreshCore(verifyTargets: true)) return;
+            if (Icons.Any(i => i.IsRunning && !i.IsHidden)) HideAllCore();
+            else RestoreAllCore();
+        }
+        finally { _isToggling = false; }
+    });
+
+    private bool TryRefreshCore(bool verifyTargets)
     {
         // 重入保护：刷新/守护/恢复三者互斥，避免在恢复流程抽消息泵时被嵌套刷新打乱
-        if (_isScanning || _isRestoring || _disposed) return;
+        if (_isScanning || _isRestoring || _disposed || (_isToggling && !verifyTargets)) return false;
         _isScanning = true;
 
         try
         {
-            // 0) 兜底清理：历史配置里可能混进过"本软件自身"的隐藏备份
-            if (RemoveSelfBackups() > 0) Persist();
-
-            var entries = _reader.ReadAll();
+            if (!_reader.TryReadAll(out var entries, out var readError, requireIdentity: verifyTargets))
+            {
+                SetStatus(() => Loc.T("Core.Status.ScanFailed", readError));
+                return false;
+            }
 
             // 只查询"托盘条目真正需要"的进程名：旧实现遍历全系统进程并逐个读 MainModule，
             // 是最贵的一步（几百个进程 × 跨进程内存读取），现在既少查又多级缓存。
@@ -394,48 +433,37 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             foreach (var entry in entries) AddProcessName(names, null, entry.ExecutablePath);
             foreach (var backup in _hiddenBackups.Values) AddProcessName(names, null, backup.ExecutablePath);
             names.Add("explorer");
-            _processIndex.EnsureFresh(names);
+            _processIndex.EnsureFresh(names, force: verifyTargets);
 
             _presentScratch.Clear();
-            _sortDirty = false;
-
-            // 1) 现存子键：仅保留"图标真在托盘"或"已隐藏"的条目。
-            //   进程运行但图标不在托盘（探测不到窗口）的历史残留会被过滤掉。
+            var targets = new List<ScannedIcon>(entries.Count);
             foreach (var entry in entries)
             {
-                if (!_processIndex.TryFind(entry.ExecutablePath, out var procInfo))
-                {
-                    continue;
-                }
-
-                // 本软件自身不是用户可管理的托盘图标：
-                // 窗口隐藏功能为每个隐藏窗口建的占位 NotifyIcon 也会登记这样的子键
-                // （ExecutablePath = 本软件 exe、tooltip = 窗口标题），必须剔除，
-                // 否则列表里会冒出"自己人"，而且隐藏它们会毁掉本软件的托盘表现。
-                if (IsSelfEntry(entry.ExecutablePath, procInfo))
-                {
-                    continue;
-                }
-
-                var isHidden = _hiddenBackups.ContainsKey(entry.SubKeyName);
-
-                if (UpsertEntry(entry, procInfo, isHidden))
-                {
-                    _presentScratch.Add(entry.SubKeyName);
-                }
+                Collect(entry.SubKeyName, entry, backupOnly: false);
             }
-
-            // 2) 兼容旧状态：子键被删但进程仍运行的已隐藏项
             foreach (var pair in _hiddenBackups)
             {
                 if (_presentScratch.Contains(pair.Key)) continue;
-                if (!_processIndex.TryFind(pair.Value.ExecutablePath, out var procInfo))
-                {
-                    continue;
-                }
+                Collect(pair.Key, pair.Value, backupOnly: true);
+            }
 
-                _presentScratch.Add(pair.Key);
-                UpsertBackup(pair.Key, pair.Value, procInfo);
+            void Collect(string key, TrayIconEntry entry, bool backupOnly)
+            {
+                if (IsSelfExecutablePath(entry.ExecutablePath)) return;
+                if (!TryLocateIcon(key, entry, verifyTargets, out var owner, out var hwnd)) return;
+                if (IsSelfEntry(entry.ExecutablePath, owner)) return;
+                if (hwnd == IntPtr.Zero && !_hiddenBackups.ContainsKey(key)) return; // 仅剩历史注册表行
+                targets.Add(new ScannedIcon(key, entry, owner, hwnd, backupOnly));
+                _presentScratch.Add(key);
+            }
+
+            // 注册表、进程及目标窗口全部读取完成后才变更列表、隐藏备份或 Shell 状态。
+            if (RemoveSelfBackups() > 0) Persist();
+            _sortDirty = false;
+            foreach (var target in targets)
+            {
+                if (target.BackupOnly) UpsertBackup(target.Key, target.Entry, target.Owner, target.Window);
+                else UpsertEntry(target.Entry, target.Owner, _hiddenBackups.ContainsKey(target.Key), target.Window);
             }
 
             // 3) 移除不再符合条件的条目
@@ -474,18 +502,56 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
             // 6) 后台自动重试降级图标（主窗口可见时才有意义，内部自己节流）
             AutoRetryDegradedIcons();
+            _hasInitialRefresh = true;
+            _lastRefreshTicks = Environment.TickCount64;
+            return true;
         }
         catch (Exception ex)
         {
             var scanError = ex.Message;
             SetStatus(() => Loc.T("Core.Status.ScanFailed", scanError));
+            return false;
         }
         finally
         {
-            _hasInitialRefresh = true;
-            _lastRefreshTicks = Environment.TickCount64;
             _isScanning = false;
         }
+    }
+
+    private readonly record struct ScannedIcon(string Key, TrayIconEntry Entry, ProcessInfo Owner, IntPtr Window, bool BackupOnly);
+
+    private bool TryLocateIcon(string key, TrayIconEntry entry, bool verify, out ProcessInfo owner, out IntPtr hwnd)
+    {
+        hwnd = IntPtr.Zero;
+        var hasIdentity = TrayIconController.TryCreateIdentity(entry.Uid, entry.IconGuid, out var identity);
+        if (!verify)
+        {
+            if (!_processIndex.TryFind(entry.ExecutablePath, out owner)) return false;
+            if (_iconsBySubKey.TryGetValue(key, out var item) && item.ProcessId == owner.Id && item.Hwnd != IntPtr.Zero)
+                hwnd = item.Hwnd;
+            else if (hasIdentity)
+                hwnd = TrayIconController.FindTrayWindow(owner.ProcessName, identity);
+            return true;
+        }
+
+        // 同名进程可来自不同路径，同一路径也可能有多个实例。只接受该程序本次确实注册的 uID/GUID。
+        owner = default;
+        var ownerCount = 0;
+        foreach (var candidate in _processIndex.FindOwners(entry.ExecutablePath))
+        {
+            ownerCount++;
+            if (!hasIdentity) throw new InvalidDataException(entry.ExecutablePath + @"\UID / IconGuid");
+            if (owner.Id == 0) owner = candidate; // 兼容进程仍在但注册已被旧版本删除的隐藏备份
+            var found = TrayIconController.FindTrayWindow(candidate.Id, identity, requireComplete: true);
+            if (found == IntPtr.Zero) continue;
+            if (hwnd != IntPtr.Zero || TrayIconController.GetWindowProcessId(found) != candidate.Id)
+                throw new IOException(entry.ExecutablePath);
+            hwnd = found;
+            owner = candidate;
+        }
+        if (hwnd == IntPtr.Zero && ownerCount > 1 && _hiddenBackups.ContainsKey(key))
+            throw new IOException(entry.ExecutablePath);
+        return owner.Id != 0;
     }
 
     /// <summary>
@@ -581,8 +647,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     private void GuardHiddenIcons()
     {
-        if (_isScanning || _isRestoring || _isMainWindowVisible || _disposed) return;
+        if (_isScanning || _isRestoring || _isToggling || _isMainWindowVisible || _disposed) return;
+        _isScanning = true;
+        try { GuardHiddenIconsCore(); }
+        finally { _isScanning = false; }
+    }
 
+    private void GuardHiddenIconsCore()
+    {
+        _trayAreaWatcher?.Update(_started && _hiddenBackups.Count != 0);
         var names = _processNameScratch;
         names.Clear();
         foreach (var item in Icons)
@@ -613,40 +686,27 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    // Explorer 在图标被应用重新显示时发出 ChildAdded。只核对已有隐藏记录及其当前注册。
+    private void HideReappearedIcons()
+    {
+        if (_disposed || _isScanning || _isRestoring || _isToggling) return;
+        foreach (var item in Icons)
+        {
+            if (!item.IsHidden || !item.IsRunning || item.RestoreBlocked || item.HideMode != TrayHideMode.State) continue;
+            if (!TrayIconController.TryCreateIdentity(item.Uid, item.IconGuid, out var identity) ||
+                TrayIconController.GetWindowProcessId(item.Hwnd) != item.ProcessId ||
+                !TrayIconController.IsIconDisplayed(item.Hwnd, identity) || !IsCurrentOwner(item)) continue;
+            TrayIconController.TryHideByState(item.Hwnd, identity);
+        }
+    }
+
     /// <summary>
     /// 新增或更新一个"现存子键"对应的列表条目。
-    /// 返回是否应显示：图标真在托盘（探测到窗口）或已隐藏时返回 true；
-    /// 进程运行但图标不在托盘（探测不到窗口且未隐藏）时返回 false（多余条目，过滤）。
     /// </summary>
-    private bool UpsertEntry(TrayIconEntry entry, ProcessInfo procInfo, bool isHidden)
+    private void UpsertEntry(TrayIconEntry entry, ProcessInfo procInfo, bool isHidden, IntPtr hwnd)
     {
-        // 自身条目兜底（正常路径 RefreshCore 已过滤）：本软件的占位图标不进列表
-        if (IsSelfEntry(entry.ExecutablePath, procInfo)) return false;
-
         _iconsBySubKey.TryGetValue(entry.SubKeyName, out var existing);
         TrayIconController.TryCreateIdentity(entry.Uid, entry.IconGuid, out var identity);
-
-        IntPtr hwnd;
-        if (existing != null)
-        {
-            var procChanged = existing.ProcessId != procInfo.Id;
-            if (existing.Hwnd != IntPtr.Zero && !procChanged)
-            {
-                hwnd = existing.Hwnd;   // 复用缓存
-            }
-            else
-            {
-                hwnd = identity.IsValid
-                    ? TrayIconController.FindTrayWindow(procInfo.ProcessName, identity)
-                    : IntPtr.Zero;
-            }
-        }
-        else
-        {
-            hwnd = identity.IsValid
-                ? TrayIconController.FindTrayWindow(procInfo.ProcessName, identity)
-                : IntPtr.Zero;
-        }
 
         // 用户点过"显示"、只是因为程序不响应托盘重建才在等它重启。
         // 注意：HKCU\Control Panel\NotifyIconSettings 里的行是**永存历史**（NIM_DELETE 之后照样在），
@@ -661,12 +721,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _hiddenBackups.Remove(entry.SubKeyName);
             isHidden = false;
             Persist();   // 解除"等重启"的记录要落盘，否则下次启动又会盖回去
-        }
-
-        // 过滤：图标不在托盘（探测不到窗口）且未隐藏 → 多余条目，不显示
-        if (hwnd == IntPtr.Zero && !isHidden)
-        {
-            return false;
         }
 
         // 备份里记录的隐藏方式 + "等程序重启"标记（新建条目也要带上，否则重启本软件后守护会盖回去）
@@ -704,7 +758,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 _hiddenBackups.TryGetValue(entry.SubKeyName, out var pendingState) &&
                 pendingState.RestorePending;
             existing.OnSubTitleRefresh();
-            return true;
+            return;
         }
 
         var item = new TrayIconItem
@@ -732,25 +786,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Icons.Add(item);
         _iconsBySubKey[item.SubKeyName] = item;
         _sortDirty = true;
-        return true;
     }
 
     /// <summary>新增或更新一个"已隐藏备份"对应的列表条目（子键可能已被删）。</summary>
-    private void UpsertBackup(string subKeyName, TrayIconEntry backup, ProcessInfo procInfo)
+    private void UpsertBackup(string subKeyName, TrayIconEntry backup, ProcessInfo procInfo, IntPtr hwnd)
     {
-        // 自身备份兜底：绝不能把本软件自己的图标列成"已隐藏"（更不能对它们 NIM_DELETE）
-        if (IsSelfEntry(backup.ExecutablePath, procInfo)) return;
-
         _iconsBySubKey.TryGetValue(subKeyName, out var existing);
-        TrayIconController.TryCreateIdentity(backup.Uid, backup.IconGuid, out var identity);
 
         if (existing != null)
         {
             var procChanged = existing.ProcessId != procInfo.Id;
-            if ((existing.Hwnd == IntPtr.Zero || procChanged) && identity.IsValid)
-            {
-                existing.Hwnd = TrayIconController.FindTrayWindow(procInfo.ProcessName, identity);
-            }
+            existing.Hwnd = hwnd;
             if (procChanged)
             {
                 existing.CallbackDegraded = false;
@@ -770,10 +816,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             existing.OnSubTitleRefresh();
             return;
         }
-
-        var hwnd = identity.IsValid
-            ? TrayIconController.FindTrayWindow(procInfo.ProcessName, identity)
-            : IntPtr.Zero;
 
         var item = new TrayIconItem
         {
@@ -957,8 +999,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             return HideResult.Skipped;
         }
 
-        if (item.Hwnd == IntPtr.Zero ||
-            !TrayIconController.TryCreateIdentity(item.Uid, item.IconGuid, out var identity))
+        if (item.Hwnd == IntPtr.Zero || !TrayIconController.TryCreateIdentity(item.Uid, item.IconGuid, out var identity) ||
+            (_isToggling && (!IsItemWindowValid(item) || !TrayIconController.IsIconRegistered(item.Hwnd, identity))))
         {
             SetStatus(() => Loc.T("Core.Hide.LocateFailed", item.DisplayName));
             return HideResult.Failed;
@@ -967,7 +1009,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         // v1.2.2：隐藏**只走非破坏性状态隐藏**（NIF_STATE/NIS_HIDDEN）。
         // 绝不 NIM_DELETE 目标程序的原生注册 —— 删了就只剩"伪造重建"，图标会变成点不动的死图标
         // （issue#1/#3 的根源）。Shell 不支持时宁可明确告诉用户"没隐藏成功"，也不动人家的注册。
-        if (!TryHideWithoutDeleting(item.Hwnd, identity))
+        // 用户刚点过溢出面板里的图标时，Shell 仍可能返回它先前的矩形。
+        // 以 NIM_MODIFY 的结果记录隐藏请求，保留原注册及回调。
+        if (!TrayIconController.TryHideByState(item.Hwnd, identity))
         {
             SetStatus(() => Loc.T("Core.Hide.StateUnsupported", item.DisplayName));
             return HideResult.Failed;
@@ -1383,8 +1427,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         // 2) 仍缺失的按进程去重投递 TaskbarCreated（同一进程只投一次）
-        var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var posted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rebuildRequests = new Dictionary<(string Name, int Pid), bool>();
 
         foreach (var plan in rebuildables)
         {
@@ -1393,17 +1436,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             var processName = plan.Item.ProcessName;
             if (string.IsNullOrEmpty(processName)) continue;
 
-            if (tried.Add(processName) &&
-                TrayIconController.RequestTrayRebuild(processName, plan.Hwnd) > 0)
+            var pid = _isToggling ? plan.Item.ProcessId : 0;
+            var key = (processName.ToUpperInvariant(), pid);
+            if (!rebuildRequests.TryGetValue(key, out var posted))
             {
-                posted.Add(processName);
+                posted = (!_isToggling || IsCurrentOwner(plan.Item)) &&
+                    TrayIconController.RequestTrayRebuild(processName, plan.Hwnd, pid) > 0;
+                rebuildRequests.Add(key, posted);
             }
-
-            plan.Waiting = posted.Contains(processName);
+            plan.Waiting = posted;
         }
 
         // 3) 短轮询探测回归（总预算 RestoreProbeBudgetMs，等待时抽消息泵）
-        if (posted.Count > 0)
+        var requestedRebuild = rebuildRequests.ContainsValue(true);
+        if (requestedRebuild)
         {
             var deadline = Environment.TickCount64 + RestoreProbeBudgetMs;
 
@@ -1415,7 +1461,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 {
                     if (plan.Registered || !plan.Waiting) continue;
 
-                    if (TrayIconController.IsIconRegistered(plan.Hwnd, plan.Identity))
+                    if ((!_isToggling || TrayIconController.GetWindowProcessId(plan.Hwnd) == plan.Item.ProcessId) &&
+                        TrayIconController.IsIconRegistered(plan.Hwnd, plan.Identity))
                     {
                         plan.Registered = true;
                         plan.OwnerRebuilt = true;   // 由程序自己重新注册回来的，才算证明它支持重建
@@ -1436,7 +1483,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             if (plan.Registered || !plan.Waiting) continue;
 
-            var hwnd = TrayIconController.FindTrayWindow(plan.Item.ProcessName, plan.Identity);
+            var hwnd = _isToggling ? ResolveIconWindow(plan.Item, plan.Identity) :
+                TrayIconController.FindTrayWindow(plan.Item.ProcessName, plan.Identity);
             if (hwnd == IntPtr.Zero) continue;
 
             plan.Hwnd = hwnd;
@@ -1484,7 +1532,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         // 5) 副作用回收：目标程序把它的全部图标都加回来了，仍应隐藏的要再隐藏一次
-        if (posted.Count > 0)
+        if (requestedRebuild)
         {
             ReapplyHidden();
         }
@@ -1521,8 +1569,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     ///   2. 隐藏前记录的窗口类名；
     ///   3. 同进程内的托盘特征窗口（应用重启后 ATL 动态类名会变，只能退到这一步）。
     /// </summary>
-    private static IntPtr ResolveIconWindow(TrayIconItem item, TrayIconIdentity identity)
+    private IntPtr ResolveIconWindow(TrayIconItem item, TrayIconIdentity identity)
     {
+        if (_isToggling)
+        {
+            if (!IsCurrentOwner(item)) return IntPtr.Zero;
+            if (TrayIconController.GetWindowProcessId(item.Hwnd) == item.ProcessId &&
+                TrayIconController.IsIconRegistered(item.Hwnd, identity)) return item.Hwnd;
+            return TrayIconController.FindTrayWindow(item.ProcessId, identity);
+        }
         if (IsItemWindowValid(item)) return item.Hwnd;
 
         var processName = item.ProcessName;
@@ -1544,6 +1599,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         return hwnd;
     }
+
+    private static bool IsCurrentOwner(TrayIconItem item) =>
+        item.ProcessId > 0 && string.Equals(WindowController.GetProcessImagePath(item.ProcessId),
+            item.ExecutablePath, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>恢复成功后同步内存状态：清掉隐藏备份，标记图标重新显示。</summary>
     private void CompleteRestore(TrayIconItem item, IntPtr hwnd)
@@ -1842,6 +1901,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private void UpdateCountersCore()
     {
         SelectedCount = Icons.Count(i => i.IsSelected);
+        _trayAreaWatcher?.Update(_started && _hiddenBackups.Count != 0);
         OnPropertyChanged(nameof(HiddenCount));
         OnPropertyChanged(nameof(HasIcons));
     }
@@ -2042,38 +2102,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _config.RebuildUnsupported = list;
     }
 
-    /// <summary>
-    /// 非破坏性隐藏：NIM_MODIFY + NIF_STATE 置 NIS_HIDDEN，并尽量确认图标确实离开了通知区域。
-    ///
-    /// 实测（build\tray-mode-probe，自建探针图标）：置位后 Shell 仍持有注册（存在性探测 TRUE），
-    /// 文档化只读 API Shell_NotifyIconGetRect 立即不再返回矩形；清除后同一矩形恢复显示。
-    /// 因此这条路径保留了目标程序自己的回调，是 issue#3 的根治办法。
-    ///
-    /// 注意 GetRect 的语义：它失败说明"当前不在通知区域显示"，但**不能**据此断言图标不存在
-    /// （图标可能只是收在溢出面板里、或桌面/任务栏处于非常规状态）。所以：
-    ///   * 置位前能拿到矩形、置位后拿不到  → 验证通过；
-    ///   * 置位前就拿不到（本来就不在显示区）→ 无法验证，相信 Shell 的返回值；
-    ///   * 置位后仍能拿到矩形（最多等 80ms）→ 视为未生效，把状态清回去并返回 false，
-    ///     由调用方明确告知"未隐藏"，**绝不**改用 NIM_DELETE 去删目标程序的注册。
-    /// </summary>
-    private static bool TryHideWithoutDeleting(IntPtr hwnd, TrayIconIdentity identity)
-    {
-        var wasDisplayed = TrayIconController.IsIconDisplayed(hwnd, identity);
-
-        if (!TrayIconController.TryHideByState(hwnd, identity)) return false;
-        if (!wasDisplayed) return true;
-
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            Thread.Sleep(20);
-            if (!TrayIconController.IsIconDisplayed(hwnd, identity)) return true;
-        }
-
-        // 状态位设了但图标还在显示：清回去（不留半吊子状态），并如实告诉用户没有隐藏成功
-        TrayIconController.TryShowByState(hwnd, identity);
-        return false;
-    }
-
     /// <summary>隐藏操作里"未隐藏成功"的汇总后缀（不支持非破坏性隐藏的图标）。</summary>
     private static string BuildFailSuffix(int failed)
         => failed > 0 ? Loc.T("Core.Suffix.HideFailed", failed) : string.Empty;
@@ -2129,6 +2157,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _disposed = true;
             Loc.LanguageChanged -= OnLanguageChanged;
             StopCore();
+            _trayAreaWatcher?.Dispose();
             FlushPersist();
         });
     }
@@ -2242,14 +2271,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>
     /// 运行中进程索引（可执行路径 / 进程名 → 进程），带 1.5 秒 TTL。
     ///
-    /// 旧实现每次刷新都用 Process.GetProcesses() 遍历全系统几百个进程，并且对**每一个**
-    /// 进程都读 MainModule（跨进程打开 + 读内存，权限不足还会抛异常）：
-    /// 本机实测 112ms / 1.08MB 一次。
-    ///
-    /// 优化后仍然只枚举一次全系统进程（约 9ms / 0.76MB），但只用系统快照里的
-    /// 进程名做过滤，**名字不在托盘条目里的进程一律不读 MainModule** —— 实测降到
-    /// 33ms / 0.84MB，其中大部分就是那 ~20 次真正必要的 MainModule 读取。
-    /// 结果再按 1.5 秒 TTL 复用，刷新与后台守护共享，重复调用零成本。
+    /// 每次只枚举一次系统进程，按托盘条目的进程名筛选后再读取可执行路径。
+    /// 普通刷新与后台守护共享 TTL 缓存。托盘切换重新枚举，按完整路径查找所有候选 owner。
     ///
     /// 为什么不逐个 Process.GetProcessesByName：它每调用一次都要全量枚举一遍系统进程，
     /// 本机 96 个待查名字要 810ms（比直接枚举慢两个数量级），实测后放弃。
@@ -2260,7 +2283,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         private const long TtlMs = 1500;
 
         private readonly Dictionary<string, ProcessInfo> _byPath = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, ProcessInfo> _byName = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<ProcessInfo>> _byName = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>上次查询覆盖过的名字集合（用于判断缓存能否命中）。</summary>
         private readonly HashSet<string> _coveredNames = new(StringComparer.OrdinalIgnoreCase);
@@ -2271,7 +2294,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         private long _refreshedAt;
 
         /// <summary>确保索引覆盖 <paramref name="neededNames"/>（TTL 内且已覆盖则直接复用）。</summary>
-        public void EnsureFresh(IEnumerable<string> neededNames)
+        public void EnsureFresh(IEnumerable<string> neededNames, bool force = false)
         {
             _requested.Clear();
             foreach (var name in neededNames)
@@ -2285,14 +2308,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 return;
             }
 
-            if (Environment.TickCount64 - _refreshedAt <= TtlMs && _coveredNames.IsSupersetOf(_requested))
+            if (!force && Environment.TickCount64 - _refreshedAt <= TtlMs && _coveredNames.IsSupersetOf(_requested))
             {
                 return;
             }
 
             Reset();
-            _refreshedAt = Environment.TickCount64;
-            _coveredNames.UnionWith(_requested);
 
             foreach (var process in Process.GetProcesses())
             {
@@ -2303,32 +2324,42 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     {
                         name = process.ProcessName;   // 系统快照里就有，不需要打开进程
                     }
-                    catch
+                    catch when (!force)
                     {
                         continue;
                     }
 
+                    if (string.IsNullOrEmpty(name) && force) throw new IOException($"PID {process.Id}");
                     if (string.IsNullOrEmpty(name) || !_requested.Contains(name)) continue;
 
-                    var path = TryGetMainModulePath(process);
-
-                    // 进程名 → 第一个实例（供 TryGetProcess 与"读不到主模块"时的回退使用）
-                    if (!_byName.ContainsKey(name))
-                    {
-                        _byName[name] = new ProcessInfo(process.Id, name, path ?? string.Empty);
-                    }
-
-                    if (!string.IsNullOrEmpty(path) && !_byPath.ContainsKey(path))
-                    {
-                        _byPath[path] = new ProcessInfo(process.Id, name, path);
-                    }
+                    var path = WindowController.GetProcessImagePath(process.Id);
+                    var info = new ProcessInfo(process.Id, name, path);
+                    if (!_byName.TryGetValue(name, out var owners)) _byName[name] = owners = new();
+                    owners.Add(info);
+                    if (path.Length > 0) _byPath.TryAdd(path, info);
                 }
+            }
+            _refreshedAt = Environment.TickCount64;
+            _coveredNames.UnionWith(_requested);
+        }
+
+        public IEnumerable<ProcessInfo> FindOwners(string executablePath)
+        {
+            if (!_byName.TryGetValue(GetFileStem(executablePath), out var owners)) yield break;
+            foreach (var owner in owners)
+            {
+                if (owner.ExecutablePath.Length == 0) throw new IOException(executablePath);
+                if (string.Equals(owner.ExecutablePath, executablePath, StringComparison.OrdinalIgnoreCase))
+                    yield return owner;
             }
         }
 
         /// <summary>按进程名取进程（仅覆盖本次索引真正查过的名字，用于 explorer 重启检测）。</summary>
         public bool TryGetProcess(string processName, out ProcessInfo info)
-            => _byName.TryGetValue(processName, out info);
+        {
+            info = _byName.TryGetValue(processName, out var owners) ? owners[0] : default;
+            return info.Id != 0;
+        }
 
         /// <summary>按可执行路径（精确）或进程名（回退）查找进程。</summary>
         public bool TryFind(string executablePath, out ProcessInfo info)
@@ -2339,7 +2370,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             }
 
             var name = GetFileStem(executablePath);
-            return _byName.TryGetValue(name, out info);
+            return TryGetProcess(name, out info);
         }
 
         private void Reset()
@@ -2350,17 +2381,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _refreshedAt = 0;
         }
 
-        private static string? TryGetMainModulePath(Process process)
-        {
-            try
-            {
-                return process.MainModule?.FileName;
-            }
-            catch
-            {
-                return null;   // 权限不足或进程已退出
-            }
-        }
     }
 }
 

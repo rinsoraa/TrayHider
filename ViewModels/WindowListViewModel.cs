@@ -48,7 +48,6 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
 
     private bool _isRefreshing;
     private bool _isWindowVisible;
-    private bool _hasInitialRefresh;
     private bool _disposed;
     private string _statusText = string.Empty;
     private int _selectedCount;
@@ -195,17 +194,13 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
 
     // ---------------------------------------------------------------- 生命周期
 
-    /// <summary>主窗口首次显示时启动低频刷新。</summary>
-    public void Start()
+    public void Start() => Start(true);
+
+    /// <summary>按主窗口的初始可见状态启动刷新或后台巡检。</summary>
+    internal void Start(bool visible)
     {
         if (_disposed) return;
-
-        _isWindowVisible = true;
-        _refreshTimer.Interval = TimeSpan.FromMilliseconds(RefreshIntervalMs);
-        _refreshTimer.Start();
-
-        if (!_hasInitialRefresh) Refresh();
-
+        SetWindowVisible(visible);
         OnPropertyChanged(nameof(HotkeyHintText));
     }
 
@@ -215,7 +210,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>主窗口显示/隐藏时切换刷新频率：不可见时降频巡检，仍然及时清理已退出的隐藏窗口。</summary>
     public void SetWindowVisible(bool visible)
     {
-        if (_disposed || _isWindowVisible == visible) return;
+        if (_disposed || (_isWindowVisible == visible && _refreshTimer.IsEnabled)) return;
         _isWindowVisible = visible;
 
         if (visible)
@@ -308,7 +303,6 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
         }
         finally
         {
-            _hasInitialRefresh = true;
             _isRefreshing = false;
         }
     }
