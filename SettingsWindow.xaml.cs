@@ -217,7 +217,7 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
         }
 
         var app = (App)System.Windows.Application.Current;
-        if (app.TryUpdateHotkey(row.Action, modifiers, virtualKey))
+        if (app.TryUpdateHotkey(row.Action, modifiers, virtualKey, out var error))
         {
             row.UpdateText(Config.GetHotkey(row.Action).ToString());
             StopRecording();
@@ -225,7 +225,7 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
         }
 
         MessageBox.Show(this,
-            Loc.T("Hotkey.Register.Failed"),
+            error,
             AppTitleText(), MessageBoxButton.OK, MessageBoxImage.Warning);
         StopRecording();
         return true;

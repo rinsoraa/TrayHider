@@ -74,6 +74,39 @@ internal sealed class TrayIconReader(string registryPath = TrayIconReader.Regist
         }
     }
 
+    internal bool MatchesCurrentRegistration(TrayIconEntry backup, TrayIconIdentity expected, bool requireUniqueUidName = false)
+    {
+        using var root = Registry.CurrentUser.OpenSubKey(registryPath);
+        using var key = root?.OpenSubKey(backup.SubKeyName);
+        if (key == null) return false;
+        var path = ResolveExecutablePath(key.GetValue("ExecutablePath") as string ?? string.Empty);
+        if (!string.Equals(path, backup.ExecutablePath, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!TrayIconController.TryCreateIdentity(ReadUid(key), key.GetValue("IconGuid") as string, out var current)
+            || current != expected) return false;
+
+        // Do not assign one registered GUID to two historical rows/backups.
+        if (expected.Guid.HasValue || requireUniqueUidName)
+        {
+            var stem = Path.GetFileNameWithoutExtension(path);
+            foreach (var name in root!.GetSubKeyNames())
+            {
+                if (string.Equals(name, backup.SubKeyName, StringComparison.OrdinalIgnoreCase)) continue;
+                using var other = root.OpenSubKey(name);
+                if (other is null) return false;
+                var otherGuid = other.GetValue("IconGuid") as string;
+                if (expected.Guid is { } guid)
+                {
+                    if (Guid.TryParse(otherGuid, out var parsed) && parsed == guid) return false;
+                }
+                else if (string.Equals(stem, Path.GetFileNameWithoutExtension(other.GetValue("ExecutablePath") as string),
+                    StringComparison.OrdinalIgnoreCase) &&
+                    TrayIconController.TryCreateIdentity(ReadUid(other), otherGuid, out var otherIdentity) &&
+                    otherIdentity == expected) return false;
+            }
+        }
+        return true;
+    }
+
     /// <summary>读取 UID（NOTIFYICONDATA 的 uID 标识）。</summary>
     private static uint? ReadUid(RegistryKey key)
     {

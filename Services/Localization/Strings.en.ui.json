@@ -1,4 +1,6 @@
 {
+  "Hotkey.Duplicate": "{0} is already assigned to {1}.",
+  "Hotkey.WindowsFailed": "Windows could not register {0} for {1}.",
   "Common.AppName": "TrayHider",
   "Common.Ok": "OK",
   "Common.Cancel": "Cancel",

@@ -66,6 +66,7 @@ internal static class Program
             CheckNonDestructiveHide(target.Value);
             CheckRestoreBlocked(target.Value);
             CheckHistoricalRowDoesNotReleasePending(target.Value, host!.Id);
+            CheckPartialTargets(target.Value, hostExe);
             CheckToggleSnapshot(target.Value, hostExe, host);
         }
         finally
@@ -77,6 +78,173 @@ internal static class Program
     }
 
     /// <summary>复制一份改了名的 host 可执行文件（同目录，避免影响产品与真实托盘）。</summary>
+    private static void CheckPartialTargets(Target original, string hostExe)
+    {
+        var registryPath = $@"Software\TrayHider.PartialChecks-{Guid.NewGuid():N}";
+        var config = new AppConfig();
+        var denyPathForPid = -1;
+        using var vm = new MainViewModel(config, new TrayIconReader(registryPath),
+            pid => pid == denyPathForPid ? string.Empty : WindowController.GetProcessImagePath(pid));
+        using var root = Registry.CurrentUser.CreateSubKey(registryPath);
+        var otherExe = Path.Combine(AppContext.BaseDirectory, "THVerifiedIcon.exe");
+        File.Copy(hostExe, otherExe, true);
+        var aliasDir = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"TrayHider-FileAlias-{Guid.NewGuid():N}"));
+        var alias = Path.Combine(aliasDir.FullName, Path.GetFileName(otherExe));
+        using var verified = Process.Start(otherExe, "--host")!;
+        using var peer = Process.Start(hostExe, "--host")!;
+        try
+        {
+            Check(CreateHardLink(alias, otherExe, IntPtr.Zero) &&
+                ExecutableFileIdentity.Matches(alias, otherExe) &&
+                !ExecutableFileIdentity.Matches(hostExe, otherExe), "file identity recognizes a path alias but rejects a byte-for-byte copy");
+            var safe = WaitForProbeIcon(verified.Id) ?? throw new Exception("Missing verified icon");
+            var duplicate = WaitForProbeIcon(peer.Id) ?? throw new Exception("Missing second candidate");
+            using var good = root.CreateSubKey("safe");
+            good.SetValue("ExecutablePath", otherExe);
+            good.SetValue("UID", (int)safe.Uid);
+            good.SetValue("InitialTooltip", ProbeText);
+            var pending = new TrayIconEntry { SubKeyName = "old", ExecutablePath = otherExe, Uid = 1051,
+                ToolTip = ProbeText, HideMode = TrayHideMode.State, RestorePending = true };
+            config.HiddenBackups.Add("old", pending);
+            vm.Refresh();
+            var historical = vm.Icons.Single(i => i.SubKeyName == "old");
+            var current = vm.Icons.Single(i => i.SubKeyName == "safe");
+            Check(historical.DisplayName == current.DisplayName && historical.StateText != current.StateText &&
+                historical.RestoreBlocked && historical.Hwnd == IntPtr.Zero, "pending State backup and live namesake remain distinct");
+
+            // Inject the empty image path returned by a denied query; the other PID
+            // and its HWND/UID are real and still need to pass the production checks.
+            var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var index = typeof(MainViewModel).GetField("_processIndex", flags)!.GetValue(vm)!;
+            var byName = (Dictionary<string, List<ProcessInfo>>)index.GetType()
+                .GetField("_byName", flags)!.GetValue(index)!;
+            var stem = Path.GetFileNameWithoutExtension(otherExe);
+            byName[stem].Add(new ProcessInfo(-1, stem, string.Empty));
+            var reasons = new HashSet<string>();
+            object?[] locate = { "safe", new TrayIconEntry { ExecutablePath = otherExe, Uid = safe.Uid },
+                true, reasons, null, null };
+            var located = (bool)typeof(MainViewModel).GetMethod("TryLocateIcon", flags)!.Invoke(vm, locate)!;
+            Check(located && (IntPtr)locate[5]! == safe.Hwnd && reasons.Count == 0,
+                "unrelated unreadable process does not invalidate an independently verified HWND/UID");
+
+            var sibling = NewNid(new Target(safe.Hwnd, 919));
+            sibling.uFlags = 2;
+            sibling.hIcon = System.Drawing.SystemIcons.Information.Handle;
+            Check(Shell_NotifyIcon(0, ref sibling), "register second live namesake");
+            try
+            {
+                using var row = root.CreateSubKey("sibling");
+                row.SetValue("ExecutablePath", otherExe);
+                row.SetValue("UID", 919);
+                row.SetValue("InitialTooltip", ProbeText);
+                vm.Refresh();
+                Check(vm.Icons.Count(i => i.DisplayName == current.DisplayName && !i.IsHidden) == 2 &&
+                    config.HiddenBackups.ContainsKey("old"), "distinct live identities with equal names remain separate");
+            }
+            finally
+            {
+                Shell_NotifyIcon(NIM_DELETE, ref sibling);
+                root.DeleteSubKey("sibling");
+            }
+            using var uncertain = root.CreateSubKey("ambiguous");
+            uncertain.SetValue("ExecutablePath", hostExe);
+            var guid = Guid.NewGuid();
+            var nid = NewNid(original);
+            nid.uFlags = 0x20 | 2;
+            nid.guidItem = guid;
+            nid.hIcon = System.Drawing.SystemIcons.Information.Handle;
+            Check(Shell_NotifyIcon(0, ref nid), "register synthetic GUID icon");
+            try
+            {
+                uncertain.SetValue("IconGuid", guid.ToString());
+                var identity = new TrayIconIdentity(null, guid);
+                Check(TrayIconController.IsIconRegistered(original.Hwnd, identity) &&
+                    TrayIconController.IsIconRegistered(duplicate.Hwnd, identity), "GUID probe matches windows in two PIDs");
+                good.SetValue("ExecutablePath", alias);
+                using (var conflicting = root.CreateSubKey("conflict"))
+                {
+                    conflicting.SetValue("ExecutablePath", otherExe);
+                    conflicting.SetValue("IconGuid", guid.ToString());
+                }
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(safe, false) && !config.HiddenBackups.ContainsKey("ambiguous") &&
+                    !config.HiddenBackups.ContainsKey("conflict") && config.HiddenBackups.ContainsKey("safe"),
+                    "hotkey verifies the file alias but skips conflicting registry rows for one GUID");
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(safe, true) && ReferenceEquals(config.HiddenBackups["old"], pending) &&
+                    !config.HiddenBackups.ContainsKey("safe") && !config.HiddenBackups.ContainsKey("ambiguous"),
+                    "second hotkey restores only this batch while unrelated registrations conflict");
+                root.DeleteSubKey("conflict");
+                vm.Refresh();
+                vm.HideAll();
+                Check(config.HiddenBackups.ContainsKey("ambiguous") &&
+                    SpinWait.SpinUntil(() => !TrayIconController.IsIconDisplayed(original.Hwnd, identity), 1500),
+                    "menu hides the multi-process GUID");
+                vm.RestoreAll();
+                denyPathForPid = verified.Id;
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(safe, false) && config.HiddenBackups["safe"].WindowBound,
+                    "one genuine live UID callback is sufficient when its process path is denied");
+                Check(config.HiddenBackups.ContainsKey("ambiguous") &&
+                    SpinWait.SpinUntil(() => !TrayIconController.IsIconDisplayed(original.Hwnd, identity), 1500),
+                    "hotkey hides the same multi-process GUID as the menu");
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(safe, true) && !config.HiddenBackups.ContainsKey("ambiguous") &&
+                    SpinWait.SpinUntil(() => TrayIconController.IsIconDisplayed(original.Hwnd, identity), 1500) &&
+                    config.HiddenBackups.ContainsKey("old"), "hotkey restores the GUID and the path-denied UID without touching unrelated backup");
+                using (var duplicateUid = root.CreateSubKey("duplicateUID"))
+                {
+                    duplicateUid.SetValue("ExecutablePath", otherExe);
+                    duplicateUid.SetValue("UID", (int)safe.Uid);
+                }
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(safe, true) &&
+                    !config.HiddenBackups.ContainsKey("safe") && !config.HiddenBackups.ContainsKey("duplicateUID"),
+                    "path-denied UID remains visible if multiple registry rows could describe the callback");
+                vm.ToggleAllTrayIcons(); // restore the independent GUID
+                root.DeleteSubKey("duplicateUID");
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(safe, false) && config.HiddenBackups["safe"].WindowBound,
+                    "completed batch permits the next path-denied hide cycle");
+                vm.RestoreAll();
+                Check(WaitForDisplayState(safe, true) && !config.HiddenBackups.ContainsKey("safe"),
+                    "explicit restore revalidates and restores the path-denied registration");
+                denyPathForPid = -1;
+                Check(vm.StatusText.Contains(Loc.T("Core.Restore.NoReturn")) ||
+                    vm.StatusText.Contains(Loc.T("Core.Restore.Missing")), "pending State failure reports the observed registration outcome");
+                var returned = NewNid(new Target(safe.Hwnd, 1051));
+                returned.uFlags = 2;
+                returned.hIcon = System.Drawing.SystemIcons.Information.Handle;
+                Check(Shell_NotifyIcon(0, ref returned), "original pending identity registers again");
+                try
+                {
+                    using var restoredRow = root.CreateSubKey("old");
+                    restoredRow.SetValue("ExecutablePath", otherExe);
+                    restoredRow.SetValue("InitialTooltip", ProbeText);
+                    restoredRow.SetValue("UID", 1051);
+                    vm.Refresh();
+                    Check(!config.HiddenBackups.ContainsKey("old") && !historical.RestoreBlocked &&
+                        !historical.IsHidden, "return of original identity releases only its pending backup");
+                }
+                finally { Shell_NotifyIcon(NIM_DELETE, ref returned); }
+
+            }
+            finally { Shell_NotifyIcon(NIM_DELETE, ref nid); }
+        }
+        finally
+        {
+            if (!peer.HasExited) peer.Kill();
+            if (!verified.HasExited) verified.Kill();
+            Registry.CurrentUser.DeleteSubKeyTree(registryPath, false);
+            if (File.Exists(alias)) File.Delete(alias);
+            aliasDir.Delete();
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string newPath, string existingPath, IntPtr reserved);
+
     private static string EnsureHostCopy()
     {
         var hostExe = Path.Combine(AppContext.BaseDirectory, "THModeProbeHost.exe");
@@ -144,6 +312,7 @@ internal static class Program
                 {
                     bad.SetValue("ExecutablePath", hostExe);
                     bad.SetValue("UID", "bad uid");
+                    row.SetValue("UID", 1051);
                 }
                 vm.ToggleAllTrayIcons();
                 Check(!IsDisplayed(target) && IsRegistered(target) && config.HiddenBackups.Count == 2 && vm.Icons.Single().IsHidden,
@@ -159,18 +328,18 @@ internal static class Program
                 row.SetValue("ExecutablePath", hostExe);
                 row.SetValue("UID", (int)target.Uid);
                 vm.ToggleAllTrayIcons();
-                Check(WaitForDisplayState(target, true) && IsRegistered(target) && config.HiddenBackups.Count == 0,
-                    "完整扫描恢复后能恢复原注册并清理真正的离线备份");
+                Check(WaitForDisplayState(target, true) && IsRegistered(target) && config.HiddenBackups.Keys.SequenceEqual(new[] { "gone" }),
+                    "verified batch resumes while unrelated orphan backup survives");
                 InvokePrivate(vm, "HideReappearedIcons");
-                Check(IsDisplayed(target) && config.HiddenBackups.Count == 0, "用户主动恢复后，迟到的托盘通知无效");
+                Check(IsDisplayed(target) && config.HiddenBackups.ContainsKey("gone"), "用户主动恢复后，迟到的托盘通知无效");
                 row.SetValue("ExecutablePath", Path.Combine(Path.GetTempPath(), "different-owner", Path.GetFileName(hostExe)));
                 vm.ToggleAllTrayIcons();
-                Check(vm.Icons.Count == 0 && IsDisplayed(target), "相同进程名和 UID 不能命中不同路径的图标");
+                Check(!config.HiddenBackups.ContainsKey("1") && IsDisplayed(target), "相同进程名和 UID 不能命中不同路径的图标");
             }
             recovered.DeleteSubKey("1");
             config.HiddenBackups["gone"] = new TrayIconEntry { SubKeyName = "gone", ExecutablePath = @"C:\THMissingOwner.exe", Uid = 1 };
             vm.ToggleAllTrayIcons();
-            Check(config.HiddenBackups.Count == 0, "成功枚举的空列表保留全部恢复语义");
+            Check(config.HiddenBackups.ContainsKey("gone"), "empty hotkey scan preserves unrelated backups");
 
             using var current = recovered.CreateSubKey("1");
             current.SetValue("ExecutablePath", hostExe);
@@ -188,6 +357,23 @@ internal static class Program
                     WaitForDisplayState(live, false) && IsRegistered(live), "同名 owner 重启后首按隐藏新的原生注册");
                 vm.ToggleAllTrayIcons();
                 Check(WaitForDisplayState(live, true) && IsRegistered(live), "次按恢复同一 owner 的注册");
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(live, false), "begin a new hotkey batch before owner restart");
+                replacement.Kill();
+                replacement.WaitForExit();
+                using var restarted = Process.Start(new ProcessStartInfo(hostExe, "--host") { UseShellExecute = false })!;
+                try
+                {
+                    var readded = WaitForProbeIcon(restarted.Id) ?? throw new Exception("Restarted icon missing");
+                    vm.ToggleAllTrayIcons();
+                    Check(IsDisplayed(readded) && !config.HiddenBackups.ContainsKey("1") &&
+                        config.HiddenBackups.ContainsKey("gone"), "batch restore revalidates re-registered identity and preserves unrelated backup");
+                }
+                finally
+                {
+                    if (!restarted.HasExited) restarted.Kill();
+                    restarted.WaitForExit();
+                }
             }
             finally
             {

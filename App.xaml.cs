@@ -560,8 +560,8 @@ public partial class App : Application
         return true;
     }
 
-    public bool TryUpdateHotkey(string action, int modifiers, int virtualKey)
-        => TryApplyHotkeys(new() { [action] = new() { Modifiers = modifiers, VirtualKey = virtualKey } }, out _);
+    public bool TryUpdateHotkey(string action, int modifiers, int virtualKey, out string error)
+        => TryApplyHotkeys(new() { [action] = new() { Modifiers = modifiers, VirtualKey = virtualKey } }, out error);
 
     public bool TryClearHotkey(string action) => TryApplyHotkeys(new() { [action] = new() }, out _);
 

@@ -62,7 +62,7 @@ internal sealed class GlobalHotkeyManager(Func<int, HotkeyBinding, bool> registe
             foreach (var other in HotkeyActions.All)
             {
                 if (other == action || !Equal(candidate, changes.GetValueOrDefault(other) ?? config.GetHotkey(other))) continue;
-                error = $"{candidate} 已用于「{HotkeyCatalog.Title(other)}」。";
+                error = Loc.T("Hotkey.Duplicate", candidate, HotkeyCatalog.Title(other));
                 return false;
             }
         }
@@ -93,7 +93,7 @@ internal sealed class GlobalHotkeyManager(Func<int, HotkeyBinding, bool> registe
                         unavailableOnReset.Add($"{HotkeyCatalog.Title(action)}（{candidate}）");
                         continue;
                     }
-                    error = $"「{HotkeyCatalog.Title(action)}」的 {candidate} 已被系统保留或被其他程序占用。";
+                    error = Loc.T("Hotkey.WindowsFailed", candidate, HotkeyCatalog.Title(action));
                     break;
                 }
                 added.Add(id);

@@ -50,6 +50,10 @@ public sealed class TrayIconEntry
     /// </summary>
     public bool RestorePending { get; set; }
 
+    // The original UID registration was verified by its live callback, not by a readable process path.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WindowBound { get; set; }
+
     /// <summary>null 表示未设置（跟随系统默认）。仅用于展示图标所在面板。</summary>
     public bool? IsPromoted { get; set; }
 

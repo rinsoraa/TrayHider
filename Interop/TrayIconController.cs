@@ -253,10 +253,12 @@ internal static class TrayIconController
     public static IntPtr FindTrayWindow(string processName, TrayIconIdentity identity)
         => FindTrayWindow(GetProcessIds(processName), identity);
 
-    public static IntPtr FindTrayWindow(int processId, TrayIconIdentity identity, bool requireComplete = false)
-        => FindTrayWindow(new HashSet<int> { processId }, identity, requireComplete);
+    public static IntPtr FindTrayWindow(int processId, TrayIconIdentity identity, bool requireComplete = false, bool requireUnique = false)
+        => FindTrayWindow(new HashSet<int> { processId }, identity, requireComplete, requireUnique);
 
-    private static IntPtr FindTrayWindow(HashSet<int> pids, TrayIconIdentity identity, bool requireComplete = false)
+    internal static uint GetCallbackThreadId(IntPtr hwnd) => hwnd == IntPtr.Zero ? 0 : (uint)GetWindowThreadProcessId(hwnd, out _);
+
+    private static IntPtr FindTrayWindow(HashSet<int> pids, TrayIconIdentity identity, bool requireComplete = false, bool requireUnique = false)
     {
         if (pids.Count == 0) return IntPtr.Zero;
 
@@ -273,15 +275,15 @@ internal static class TrayIconController
         if (requireComplete && !complete) throw new System.IO.IOException(nameof(EnumWindows));
 
         // 先探测托盘特征窗口，再遍历其余窗口
-        foreach (var hwnd in trayCandidates)
+        IntPtr match = IntPtr.Zero;
+        foreach (var candidate in trayCandidates.Concat(otherCandidates).Distinct())
         {
-            if (ProbeMatch(hwnd, identity)) return hwnd;
+            if (!ProbeMatch(candidate, identity)) continue;
+            if (!requireUnique) return candidate;
+            if (match != IntPtr.Zero) throw new System.IO.IOException("Multiple live UID callbacks");
+            match = candidate;
         }
-        foreach (var hwnd in otherCandidates)
-        {
-            if (ProbeMatch(hwnd, identity)) return hwnd;
-        }
-        return IntPtr.Zero;
+        return match;
     }
 
     /// <summary>

@@ -87,7 +87,18 @@ public sealed class TrayIconItem : INotifyPropertyChanged
     /// 置位后守护逻辑不再反复重隐它 —— 否则程序自己重启后图标又被藏掉，
     /// 用户永远等不到它回来。仅运行时状态，不持久化。
     /// </summary>
-    public bool RestoreBlocked { get; set; }
+    private bool _restoreBlocked;
+    public bool RestoreBlocked
+    {
+        get => _restoreBlocked;
+        set
+        {
+            if (_restoreBlocked == value) return;
+            _restoreBlocked = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StateText));
+        }
+    }
 
     /// <summary>当前是否已处于隐藏状态。</summary>
     public bool IsHidden
@@ -119,7 +130,7 @@ public sealed class TrayIconItem : INotifyPropertyChanged
         }
     }
 
-    public string StateText => IsHidden
+    public string StateText => RestoreBlocked && IsHidden ? CoreText.T("Core.State.Pending") : IsHidden
         ? CoreText.T("Core.State.Hidden")
         : _callbackDegraded ? CoreText.T("Core.State.Degraded") : CoreText.T("Core.State.Visible");
 

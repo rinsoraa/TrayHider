@@ -1,4 +1,6 @@
 {
+  "Hotkey.Duplicate": "{0} 已绑定到「{1}」。",
+  "Hotkey.WindowsFailed": "Windows 未能为「{1}」注册 {0}。",
   "Common.AppName": "托盘图标管家",
   "Common.Ok": "确定",
   "Common.Cancel": "取消",

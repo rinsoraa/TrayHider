@@ -89,7 +89,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly Dictionary<string, TrayIconEntry> _hiddenBackups;
 
     /// <summary>运行中进程索引（带 TTL），供刷新与后台守护共享，避免每次扫描全系统进程。</summary>
-    private readonly RunningProcessIndex _processIndex = new();
+    private readonly RunningProcessIndex _processIndex;
 
     /// <summary>刷新用的进程名暂存集合（复用，避免每次刷新分配新的 HashSet）。</summary>
     private readonly HashSet<string> _processNameScratch = new(StringComparer.OrdinalIgnoreCase);
@@ -128,8 +128,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public MainViewModel(AppConfig config) : this(config, new TrayIconReader()) { }
 
-    internal MainViewModel(AppConfig config, TrayIconReader reader)
+    internal MainViewModel(AppConfig config, TrayIconReader reader, Func<int, string>? readProcessPath = null)
     {
+        _processIndex = new RunningProcessIndex(readProcessPath ?? WindowController.GetProcessImagePath);
         _config = config;
         _reader = reader;
 
@@ -397,19 +398,77 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private void RefreshCore() => TryRefreshCore(verifyTargets: false);
 
-    /// <summary>在按键时核对当前注册，再决定全部隐藏或全部恢复。窗口隐藏期间仍只运行低频守护。</summary>
+    // Only backups produced by this instance's last hotkey hide can be undone.
+    // Reference equality also invalidates a ticket after manual show and re-hide.
+    private readonly Dictionary<string, TrayIconEntry> _hotkeyBatch = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (IntPtr Window, int Pid, uint Thread)> _hotkeyCallbacks = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Hide verified visible icons, or undo the last hotkey hide.</summary>
     public void ToggleAllTrayIcons() => RunOnUiThread(() =>
     {
         if (_disposed || _isScanning || _isToggling || GuardRestoreInProgress()) return;
         _isToggling = true;
         try
         {
-            if (!TryRefreshCore(verifyTargets: true)) return;
-            if (Icons.Any(i => i.IsRunning && !i.IsHidden)) HideAllCore();
-            else RestoreAllCore();
+            foreach (var pair in _hotkeyBatch.ToArray())
+                if (!_hiddenBackups.TryGetValue(pair.Key, out var current) || !ReferenceEquals(current, pair.Value))
+                {
+                    _hotkeyBatch.Remove(pair.Key);
+                    _hotkeyCallbacks.Remove(pair.Key);
+                }
+            if (_hotkeyBatch.Count > 0)
+            {
+                RestoreHotkeyBatch();
+                return;
+            }
+            TryRefreshCore(verifyTargets: true);
         }
         finally { _isToggling = false; }
     });
+
+    private void RestoreHotkeyBatch()
+    {
+        var restored = 0;
+        try
+        {
+            _processIndex.EnsureFresh(_hotkeyBatch.Values.Select(b => Path.GetFileNameWithoutExtension(b.ExecutablePath)), force: true);
+            foreach (var (key, backup) in _hotkeyBatch.ToArray())
+            {
+                try
+                {
+                    if (!TrayIconController.TryCreateIdentity(backup.Uid, backup.IconGuid, out var identity) ||
+                        !_reader.MatchesCurrentRegistration(backup, identity) ||
+                        !TryLocateIcon(key, backup, true, new HashSet<string>(), out var owner, out var hwnd) ||
+                        hwnd == IntPtr.Zero || TrayIconController.GetWindowProcessId(hwnd) != owner.Id ||
+                        !(owner.ExecutablePath.Length == 0
+                            ? _hotkeyCallbacks.TryGetValue(key, out var original) &&
+                              original == (hwnd, owner.Id, TrayIconController.GetCallbackThreadId(hwnd))
+                            : ExecutableFileIdentity.Matches(WindowController.GetProcessImagePath(owner.Id), backup.ExecutablePath)) ||
+                        !TrayIconController.IsIconRegistered(hwnd, identity) ||
+                        !TrayIconController.TryShowByState(hwnd, identity)) continue;
+                    if (_iconsBySubKey.TryGetValue(key, out var item)) CompleteRestore(item, hwnd);
+                    else _hiddenBackups.Remove(key);
+                    _hotkeyBatch.Remove(key);
+                    _hotkeyCallbacks.Remove(key);
+                    restored++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or OverflowException or InvalidCastException or System.Security.SecurityException)
+                {
+                    // Leave this ticket pending and continue with independent registrations.
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            // A process snapshot may race with process exit. Keep the remaining tickets.
+        }
+        finally
+        {
+            if (restored > 0) { Persist(); UpdateCounters(); ApplyPendingSort(); }
+            var remaining = _hotkeyBatch.Count;
+            SetStatus(() => Loc.T("Core.Toggle.Restored", restored, remaining));
+        }
+    }
 
     private bool TryRefreshCore(bool verifyTargets)
     {
@@ -437,20 +496,33 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
             _presentScratch.Clear();
             var targets = new List<ScannedIcon>(entries.Count);
+            var skippedReasons = new HashSet<string>();
+            var inspected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in entries)
             {
                 Collect(entry.SubKeyName, entry, backupOnly: false);
             }
             foreach (var pair in _hiddenBackups)
             {
-                if (_presentScratch.Contains(pair.Key)) continue;
+                if (_presentScratch.Contains(pair.Key) || (verifyTargets && inspected.Contains(pair.Key))) continue;
                 Collect(pair.Key, pair.Value, backupOnly: true);
             }
 
             void Collect(string key, TrayIconEntry entry, bool backupOnly)
             {
                 if (IsSelfExecutablePath(entry.ExecutablePath)) return;
-                if (!TryLocateIcon(key, entry, verifyTargets, out var owner, out var hwnd)) return;
+                inspected.Add(key);
+                ProcessInfo owner;
+                IntPtr hwnd;
+                try
+                {
+                    if (!TryLocateIcon(key, entry, verifyTargets, skippedReasons, out owner, out hwnd)) return;
+                }
+                catch (IOException) when (verifyTargets)
+                {
+                    skippedReasons.Add("Core.Scan.WindowUncertain");
+                    return;
+                }
                 if (IsSelfEntry(entry.ExecutablePath, owner)) return;
                 if (hwnd == IntPtr.Zero && !_hiddenBackups.ContainsKey(key)) return; // 仅剩历史注册表行
                 targets.Add(new ScannedIcon(key, entry, owner, hwnd, backupOnly));
@@ -458,6 +530,33 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             }
 
             // 注册表、进程及目标窗口全部读取完成后才变更列表、隐藏备份或 Shell 状态。
+            if (verifyTargets)
+            {
+                // Keep the previous list and all backups. Only a positively located visible
+                // registration from this scan is eligible for a partial hide.
+                var visible = new List<TrayIconItem>();
+                var pathless = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var target in targets)
+                {
+                    if (target.Window == IntPtr.Zero || _hiddenBackups.ContainsKey(target.Key)) continue;
+                    if (!TrayIconController.TryCreateIdentity(target.Entry.Uid, target.Entry.IconGuid, out var identity) ||
+                        !_reader.MatchesCurrentRegistration(target.Entry, identity, target.Owner.ExecutablePath.Length == 0))
+                    {
+                        skippedReasons.Add("Core.Scan.WindowUncertain");
+                        continue;
+                    }
+                    UpsertEntry(target.Entry, target.Owner, false, target.Window);
+                    if (target.Owner.ExecutablePath.Length == 0) pathless.Add(target.Key);
+                    visible.Add(_iconsBySubKey[target.Key]);
+                }
+                if (visible.Count > 0) HideAllCore(visible, pathless);
+                else SetStatus(() => Loc.T("Core.Toggle.None"));
+                if (skippedReasons.Count == 0) return true;
+                var hideStatus = _statusFactory;
+                SetStatus(() => (hideStatus == null ? "" : hideStatus() + " ") +
+                    string.Join(" ", skippedReasons.Select(reason => Loc.T(reason))));
+                return false;
+            }
             if (RemoveSelfBackups() > 0) Persist();
             _sortDirty = false;
             foreach (var target in targets)
@@ -520,38 +619,76 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private readonly record struct ScannedIcon(string Key, TrayIconEntry Entry, ProcessInfo Owner, IntPtr Window, bool BackupOnly);
 
-    private bool TryLocateIcon(string key, TrayIconEntry entry, bool verify, out ProcessInfo owner, out IntPtr hwnd)
+    private bool TryLocateIcon(string key, TrayIconEntry entry, bool verify, HashSet<string> skippedReasons, out ProcessInfo owner, out IntPtr hwnd)
     {
         hwnd = IntPtr.Zero;
         var hasIdentity = TrayIconController.TryCreateIdentity(entry.Uid, entry.IconGuid, out var identity);
         if (!verify)
         {
             if (!_processIndex.TryFind(entry.ExecutablePath, out owner)) return false;
-            if (_iconsBySubKey.TryGetValue(key, out var item) && item.ProcessId == owner.Id && item.Hwnd != IntPtr.Zero)
+            if (_iconsBySubKey.TryGetValue(key, out var item) && !item.RestoreBlocked && item.ProcessId == owner.Id && item.Hwnd != IntPtr.Zero)
                 hwnd = item.Hwnd;
             else if (hasIdentity)
                 hwnd = TrayIconController.FindTrayWindow(owner.ProcessName, identity);
             return true;
         }
 
-        // 同名进程可来自不同路径，同一路径也可能有多个实例。只接受该程序本次确实注册的 uID/GUID。
+        // UID is scoped to its callback window. GUID identifies the Shell registration itself;
+        // a successful GUID probe does not prove which process owns the callback window.
         owner = default;
         var ownerCount = 0;
-        foreach (var candidate in _processIndex.FindOwners(entry.ExecutablePath))
+        var owners = _processIndex.FindOwners(entry.ExecutablePath, out var unreadable);
+        foreach (var candidate in owners)
         {
+            if (candidate.Id == Environment.ProcessId) continue;
             ownerCount++;
             if (!hasIdentity) throw new InvalidDataException(entry.ExecutablePath + @"\UID / IconGuid");
             if (owner.Id == 0) owner = candidate; // 兼容进程仍在但注册已被旧版本删除的隐藏备份
-            var found = TrayIconController.FindTrayWindow(candidate.Id, identity, requireComplete: true);
+            var found = TrayIconController.FindTrayWindow(candidate.Id, identity, requireComplete: true, requireUnique: !identity.Guid.HasValue);
             if (found == IntPtr.Zero) continue;
             if (hwnd != IntPtr.Zero || TrayIconController.GetWindowProcessId(found) != candidate.Id)
                 throw new IOException(entry.ExecutablePath);
             hwnd = found;
             owner = candidate;
+            // Only use this window for GUID-based state changes, never as evidence of callback ownership.
+            if (identity.Guid.HasValue) break;
         }
-        if (hwnd == IntPtr.Zero && ownerCount > 1 && _hiddenBackups.ContainsKey(key))
+        // Some callbacks belong to processes that deny image path queries. A UID only
+        // identifies an icon when combined with its callback HWND. Never apply this fallback to GUIDs.
+        if (unreadable && hwnd == IntPtr.Zero)
+        {
+            if (hasIdentity && !identity.Guid.HasValue &&
+                TryLocateUniqueUidCallback(entry, identity, out owner, out hwnd)) return true;
+            skippedReasons.Add("Core.Scan.PathUnreadable");
+            return false;
+        }
+        if (hwnd == IntPtr.Zero && ownerCount > 0 && _hiddenBackups.TryGetValue(key, out var backup) &&
+            (ownerCount > 1 || backup.HideMode == TrayHideMode.State))
             throw new IOException(entry.ExecutablePath);
         return owner.Id != 0;
+    }
+
+    private bool TryLocateUniqueUidCallback(TrayIconEntry entry, TrayIconIdentity identity, out ProcessInfo owner, out IntPtr hwnd)
+    {
+        owner = default;
+        hwnd = IntPtr.Zero;
+        if (identity.Guid.HasValue || !_reader.MatchesCurrentRegistration(entry, identity, requireUniqueUidName: true))
+            return false;
+
+        foreach (var candidate in _processIndex.FindNamesakes(entry.ExecutablePath))
+        {
+            if (candidate.Id == Environment.ProcessId) continue;
+            var found = TrayIconController.FindTrayWindow(candidate.Id, identity, requireComplete: true, requireUnique: true);
+            if (found == IntPtr.Zero) continue;
+            if (hwnd != IntPtr.Zero || TrayIconController.GetWindowProcessId(found) != candidate.Id)
+                return false;
+            hwnd = found;
+            owner = candidate;
+        }
+
+        // If we found a readable process at a different path, this is not a pathless match.
+        return hwnd != IntPtr.Zero && (owner.ExecutablePath.Length == 0 ||
+            ExecutableFileIdentity.Matches(owner.ExecutablePath, entry.ExecutablePath));
     }
 
     /// <summary>
@@ -579,6 +716,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool ReapplyHiddenItem(TrayIconItem item)
     {
         if (!TrayIconController.TryCreateIdentity(item.Uid, item.IconGuid, out var identity)) return false;
+
+        if (_hiddenBackups.TryGetValue(item.SubKeyName, out var guarded) && guarded.WindowBound)
+        {
+            // This backup is tied to an original live callback. Do not auto-hide a new callback.
+            return _hotkeyCallbacks.TryGetValue(item.SubKeyName, out var original) &&
+                TrayIconController.GetWindowProcessId(original.Window) == original.Pid &&
+                TrayIconController.GetCallbackThreadId(original.Window) == original.Thread &&
+                TrayIconController.IsIconRegistered(original.Window, identity) &&
+                TrayIconController.TryHideByState(original.Window, identity);
+        }
 
         if (!IsItemWindowValid(item))
         {
@@ -715,6 +862,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (isHidden &&
             _hiddenBackups.TryGetValue(entry.SubKeyName, out var pendingBackup) &&
             pendingBackup.RestorePending &&
+            (!pendingBackup.WindowBound || ExecutableFileIdentity.Matches(
+                TrayIconController.GetWindowProcessId(hwnd) == procInfo.Id ? procInfo.ExecutablePath : null, entry.ExecutablePath)) &&
             hwnd != IntPtr.Zero &&
             CanReleaseRestorePending(hwnd, identity, pendingBackup.HideMode))
         {
@@ -740,6 +889,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 // 程序重启过：托盘图标是它自己重新注册的，降级标记自然失效
                 existing.CallbackDegraded = false;
             }
+            existing.ExecutablePath = entry.ExecutablePath;
             existing.Hwnd = hwnd;
             existing.IsHidden = isHidden;
             existing.IsRunning = true;
@@ -933,9 +1083,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>隐藏当前列表中的全部图标。</summary>
-    public void HideAll() => RunOnUiThread(HideAllCore);
+    public void HideAll() => RunOnUiThread(() => HideAllCore());
 
-    private void HideAllCore()
+    private void HideAllCore(IEnumerable<TrayIconItem>? verified = null, HashSet<string>? pathless = null)
     {
         if (GuardRestoreInProgress()) return;
 
@@ -944,14 +1094,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         var failed = 0;
         var total = 0;
 
-        foreach (var item in Icons)
+        foreach (var item in verified ?? Icons)
         {
             if (item.IsHidden) continue;
             total++;
 
-            switch (HideItem(item))
+            var windowBound = pathless?.Contains(item.SubKeyName) == true;
+            switch (HideItem(item, windowBound))
             {
                 case HideResult.Hidden:
+                    if (_isToggling)
+                    {
+                        _hotkeyBatch[item.SubKeyName] = _hiddenBackups[item.SubKeyName];
+                        if (windowBound)
+                            _hotkeyCallbacks[item.SubKeyName] = (item.Hwnd, item.ProcessId, TrayIconController.GetCallbackThreadId(item.Hwnd));
+                    }
                     success++;
                     break;
                 case HideResult.Failed:
@@ -970,7 +1127,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             ? Loc.T("Core.Status.AllAlreadyHidden")
             : success == 0 && skipped > 0
                 ? Loc.T("Core.Status.AllSkipped", skipped)
-                : Loc.T("Core.Status.AllHidden", success) + BuildSkipSuffix(skipped) + BuildFailSuffix(failed));
+                : Loc.T(verified == null ? "Core.Status.AllHidden" : "Core.Toggle.Hidden", success) + BuildSkipSuffix(skipped) + BuildFailSuffix(failed));
     }
 
     /// <summary>隐藏单个图标的结果。</summary>
@@ -988,7 +1145,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     /// <summary>隐藏单个图标：非破坏性状态隐藏（NIF_STATE/NIS_HIDDEN，图标立即从托盘与溢出面板消失）。</summary>
     /// <param name="item">目标条目。</param>
-    private HideResult HideItem(TrayIconItem item)
+    private HideResult HideItem(TrayIconItem item, bool windowBound = false)
     {
         if (item.IsHidden) return HideResult.Hidden;
 
@@ -1000,7 +1157,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
 
         if (item.Hwnd == IntPtr.Zero || !TrayIconController.TryCreateIdentity(item.Uid, item.IconGuid, out var identity) ||
-            (_isToggling && (!IsItemWindowValid(item) || !TrayIconController.IsIconRegistered(item.Hwnd, identity))))
+            (_isToggling && (!IsItemWindowValid(item) ||
+                (windowBound ? identity.Guid.HasValue || TrayIconController.GetCallbackThreadId(item.Hwnd) == 0 ||
+                    !TrayIconController.IsIconDisplayed(item.Hwnd, identity) : !IsCurrentOwner(item)) ||
+                !TrayIconController.IsIconRegistered(item.Hwnd, identity))))
         {
             SetStatus(() => Loc.T("Core.Hide.LocateFailed", item.DisplayName));
             return HideResult.Failed;
@@ -1040,6 +1200,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             Publisher = item.Publisher,
             ToolTip = item.DisplayName,
             WindowClassName = windowClassName,
+            WindowBound = windowBound,
             HideMode = hideMode
         };
 
@@ -1354,12 +1515,34 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         var plans = new List<RestorePlan>();
         var failed = 0;
         var cleaned = 0;
+        var failureReasons = new HashSet<string>();
 
         foreach (var item in source)
         {
             if (!TrayIconController.TryCreateIdentity(item.Uid, item.IconGuid, out var identity))
             {
                 failed++;
+                continue;
+            }
+
+            if (_hiddenBackups.TryGetValue(item.SubKeyName, out var windowBackup) && windowBackup.WindowBound)
+            {
+                // Never send a rebuild request or follow an unverified window for this backup.
+                try
+                {
+                    _processIndex.EnsureFresh(new[] { Path.GetFileNameWithoutExtension(windowBackup.ExecutablePath) }, force: true);
+                    if (TryLocateUniqueUidCallback(windowBackup, identity, out var owner, out var callback) &&
+                        TrayIconController.GetWindowProcessId(callback) == owner.Id &&
+                        TrayIconController.IsIconRegistered(callback, identity) &&
+                        TrayIconController.TryShowByState(callback, identity))
+                    {
+                        plans.Add(new RestorePlan(item, identity, callback) { Registered = true, IsStateMode = true });
+                        continue;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or OverflowException or InvalidCastException or System.Security.SecurityException) { }
+                failed++;
+                failureReasons.Add("Core.Restore.Missing");
                 continue;
             }
 
@@ -1379,7 +1562,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         if (plans.Count == 0)
         {
-            return new RestoreOutcome(0, failed, cleaned, Array.Empty<string>());
+            return new RestoreOutcome(0, failed, cleaned, failureReasons.ToArray());
         }
 
         // 0) 非破坏性隐藏（State）：**必须真正清除状态位**才算恢复。
@@ -1389,6 +1572,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         foreach (var plan in plans)
         {
+            if (plan.Registered) continue;
             plan.IsStateMode = plan.Item.HideMode == TrayHideMode.State;
 
             if (!plan.IsStateMode)
@@ -1494,7 +1678,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         // 4) 收尾：成功项清理隐藏记录；失败项**保持隐藏**并记入学习集合
         var restored = 0;
-        var unsupportedNames = new List<string>(2);
 
         foreach (var plan in plans)
         {
@@ -1524,11 +1707,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             // 只有"删除式"条目才谈得上"不支持托盘重建"（状态位清除失败不算这个结论）
             if (!plan.IsStateMode) MarkRebuildUnsupported(ProcessNameOf(plan.Item));
 
-            var name = ProcessNameOf(plan.Item);
-            if (name.Length > 0 && !unsupportedNames.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                unsupportedNames.Add(name);
-            }
+            failureReasons.Add(plan.Ambiguous ? "Core.Restore.StateClear" :
+                plan.Waiting ? "Core.Restore.NoReturn" : "Core.Restore.Missing");
         }
 
         // 5) 副作用回收：目标程序把它的全部图标都加回来了，仍应隐藏的要再隐藏一次
@@ -1537,7 +1717,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             ReapplyHidden();
         }
 
-        return new RestoreOutcome(restored, failed, cleaned, unsupportedNames.ToArray());
+        return new RestoreOutcome(restored, failed, cleaned, failureReasons.ToArray());
     }
 
     /// <summary>
@@ -1601,8 +1781,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     private static bool IsCurrentOwner(TrayIconItem item) =>
-        item.ProcessId > 0 && string.Equals(WindowController.GetProcessImagePath(item.ProcessId),
-            item.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+        item.ProcessId > 0 && ExecutableFileIdentity.Matches(WindowController.GetProcessImagePath(item.ProcessId),
+            item.ExecutablePath);
 
     /// <summary>恢复成功后同步内存状态：清掉隐藏备份，标记图标重新显示。</summary>
     private void CompleteRestore(TrayIconItem item, IntPtr hwnd)
@@ -1614,6 +1794,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         item.RestoreBlocked = false;
         item.IconSnapshot = null;
         _hiddenBackups.Remove(item.SubKeyName);
+        _hotkeyCallbacks.Remove(item.SubKeyName);
         _sortDirty = true;
     }
 
@@ -1629,26 +1810,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 : Loc.T("Core.Restore.NothingHidden");
         }
 
-        if (outcome.Restored == 0)
-        {
-            var names = outcome.UnsupportedNames.Length > 0
-                ? string.Join(separator, outcome.UnsupportedNames) + " "
-                : string.Empty;
-            return Loc.T("Core.Restore.FailedAll", names);
-        }
-
-        var text = Loc.T("Core.Restore.Restored", outcome.Restored);
-
+        var text = outcome.Restored > 0 ? Loc.T("Core.Restore.Restored", outcome.Restored) : string.Empty;
         if (outcome.Cleaned > 0) text += Loc.T("Core.Restore.RestoredWithCleaned", outcome.Cleaned);
-
         if (outcome.Failed > 0)
         {
-            var names = outcome.UnsupportedNames.Length > 0
-                ? string.Join(separator, outcome.UnsupportedNames)
-                : Loc.T("Core.Restore.FailedCount", outcome.Failed);
-            text += Loc.T("Core.Restore.PartialUnsupported", names);
+            var reasons = outcome.FailureReasons.Select(reason => Loc.T(reason));
+            text = (text + " " + Loc.T("Core.Restore.FailedCount", outcome.Failed) + " " +
+                string.Join(separator, reasons)).Trim();
         }
-
         return text;
     }
 
@@ -2266,7 +2435,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         int Restored,
         int Failed,
         int Cleaned,
-        string[] UnsupportedNames);
+        string[] FailureReasons);
 
     /// <summary>
     /// 运行中进程索引（可执行路径 / 进程名 → 进程），带 1.5 秒 TTL。
@@ -2278,7 +2447,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// 本机 96 个待查名字要 810ms（比直接枚举慢两个数量级），实测后放弃。
     /// 只在 UI 线程使用，因此不加锁。
     /// </summary>
-    private sealed class RunningProcessIndex
+    private sealed class RunningProcessIndex(Func<int, string> readProcessPath)
     {
         private const long TtlMs = 1500;
 
@@ -2332,7 +2501,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     if (string.IsNullOrEmpty(name) && force) throw new IOException($"PID {process.Id}");
                     if (string.IsNullOrEmpty(name) || !_requested.Contains(name)) continue;
 
-                    var path = WindowController.GetProcessImagePath(process.Id);
+                    var path = readProcessPath(process.Id);
                     var info = new ProcessInfo(process.Id, name, path);
                     if (!_byName.TryGetValue(name, out var owners)) _byName[name] = owners = new();
                     owners.Add(info);
@@ -2343,15 +2512,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _coveredNames.UnionWith(_requested);
         }
 
-        public IEnumerable<ProcessInfo> FindOwners(string executablePath)
+        public IEnumerable<ProcessInfo> FindNamesakes(string executablePath) =>
+            _byName.TryGetValue(GetFileStem(executablePath), out var owners) ? owners : Array.Empty<ProcessInfo>();
+
+        public IEnumerable<ProcessInfo> FindOwners(string executablePath, out bool unreadable)
         {
-            if (!_byName.TryGetValue(GetFileStem(executablePath), out var owners)) yield break;
-            foreach (var owner in owners)
-            {
-                if (owner.ExecutablePath.Length == 0) throw new IOException(executablePath);
-                if (string.Equals(owner.ExecutablePath, executablePath, StringComparison.OrdinalIgnoreCase))
-                    yield return owner;
-            }
+            unreadable = false;
+            if (!_byName.TryGetValue(GetFileStem(executablePath), out var owners)) return Array.Empty<ProcessInfo>();
+            unreadable = owners.Any(owner => owner.ExecutablePath.Length == 0);
+            return owners.Where(owner => ExecutableFileIdentity.Matches(owner.ExecutablePath, executablePath));
         }
 
         /// <summary>按进程名取进程（仅覆盖本次索引真正查过的名字，用于 explorer 重启检测）。</summary>
