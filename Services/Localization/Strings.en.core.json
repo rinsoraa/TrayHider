@@ -5,6 +5,7 @@
   "Core.Scan.WindowUncertain": "Skipped icons with unverifiable ownership.",
   "Core.Scan.PathUnreadable": "Some process paths could not be verified.",
   "Core.State.Pending": "Waiting for original icon",
+  "Core.State.Unverified": "Status not verified",
   "Core.Restore.StateClear": "Could not clear the hidden state",
   "Core.Restore.Missing": "Original icon not found",
   "Core.Restore.NoReturn": "Icon did not return after the rebuild request",

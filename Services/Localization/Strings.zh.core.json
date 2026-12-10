@@ -5,6 +5,7 @@
   "Core.Scan.WindowUncertain": "已跳过归属无法确认的图标。",
   "Core.Scan.PathUnreadable": "部分进程路径不可读。",
   "Core.State.Pending": "等待原图标恢复",
+  "Core.State.Unverified": "状态待核验",
   "Core.Restore.StateClear": "清除隐藏状态失败",
   "Core.Restore.Missing": "未找到原图标",
   "Core.Restore.NoReturn": "已请求重建，原图标仍未出现",

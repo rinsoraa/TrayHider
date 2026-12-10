@@ -84,7 +84,8 @@ internal sealed class TrayIconReader(string registryPath = TrayIconReader.Regist
         if (!TrayIconController.TryCreateIdentity(ReadUid(key), key.GetValue("IconGuid") as string, out var current)
             || current != expected) return false;
 
-        // Do not assign one registered GUID to two historical rows/backups.
+        // Multiple rows may describe one live icon. Permit only aliases of the same executable;
+        // a competing executable with the same identifier is still ambiguous.
         if (expected.Guid.HasValue || requireUniqueUidName)
         {
             var stem = Path.GetFileNameWithoutExtension(path);
@@ -96,12 +97,16 @@ internal sealed class TrayIconReader(string registryPath = TrayIconReader.Regist
                 var otherGuid = other.GetValue("IconGuid") as string;
                 if (expected.Guid is { } guid)
                 {
-                    if (Guid.TryParse(otherGuid, out var parsed) && parsed == guid) return false;
+                    if (Guid.TryParse(otherGuid, out var parsed) && parsed == guid &&
+                        !ExecutableFileIdentity.Matches(path, ResolveExecutablePath(other.GetValue("ExecutablePath") as string ?? "")))
+                        return false;
                 }
                 else if (string.Equals(stem, Path.GetFileNameWithoutExtension(other.GetValue("ExecutablePath") as string),
                     StringComparison.OrdinalIgnoreCase) &&
                     TrayIconController.TryCreateIdentity(ReadUid(other), otherGuid, out var otherIdentity) &&
-                    otherIdentity == expected) return false;
+                    otherIdentity == expected &&
+                    !ExecutableFileIdentity.Matches(path, ResolveExecutablePath(other.GetValue("ExecutablePath") as string ?? "")))
+                    return false;
             }
         }
         return true;

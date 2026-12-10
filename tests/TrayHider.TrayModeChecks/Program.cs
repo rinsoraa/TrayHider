@@ -170,16 +170,28 @@ internal static class Program
                 Check(WaitForDisplayState(safe, false) && !config.HiddenBackups.ContainsKey("ambiguous") &&
                     !config.HiddenBackups.ContainsKey("conflict") && config.HiddenBackups.ContainsKey("safe"),
                     "hotkey verifies the file alias but skips conflicting registry rows for one GUID");
+                Check(vm.Icons.All(i => i.SubKeyName != "sibling"),
+                    "fresh bulk operation removes a stale unregistered row from the list");
                 vm.ToggleAllTrayIcons();
                 Check(WaitForDisplayState(safe, true) && ReferenceEquals(config.HiddenBackups["old"], pending) &&
                     !config.HiddenBackups.ContainsKey("safe") && !config.HiddenBackups.ContainsKey("ambiguous"),
                     "second hotkey restores only this batch while unrelated registrations conflict");
                 root.DeleteSubKey("conflict");
-                vm.Refresh();
+                using (var duplicateGuid = root.CreateSubKey("zzDuplicateGuid"))
+                {
+                    duplicateGuid.SetValue("ExecutablePath", hostExe);
+                    duplicateGuid.SetValue("IconGuid", guid.ToString());
+                }
+                // Do not refresh through the window first: both bulk entry points must discover this themselves.
                 vm.HideAll();
                 Check(config.HiddenBackups.ContainsKey("ambiguous") &&
                     SpinWait.SpinUntil(() => !TrayIconController.IsIconDisplayed(original.Hwnd, identity), 1500),
-                    "menu hides the multi-process GUID");
+                    "explicit hide finds the multi-process GUID without relying on the old UI list");
+                Check(vm.Icons.Count(i => i.IconGuid.Equals(guid.ToString(), StringComparison.OrdinalIgnoreCase)) == 1 &&
+                    !config.HiddenBackups.ContainsKey("zzDuplicateGuid"),
+                    "two same-binary registry rows for one GUID become one list item and backup");
+                vm.Refresh();
+                Check(vm.Icons.All(i => i.SubKeyName != "zzDuplicateGuid"), "normal refresh keeps proved GUID aliases collapsed");
                 vm.RestoreAll();
                 denyPathForPid = verified.Id;
                 vm.ToggleAllTrayIcons();
@@ -188,21 +200,70 @@ internal static class Program
                 Check(config.HiddenBackups.ContainsKey("ambiguous") &&
                     SpinWait.SpinUntil(() => !TrayIconController.IsIconDisplayed(original.Hwnd, identity), 1500),
                     "hotkey hides the same multi-process GUID as the menu");
+                Check(vm.Icons.Where(i => i.SubKeyName is "safe" or "ambiguous" or "zzDuplicateGuid")
+                        .Select(i => i.StateText).SequenceEqual(new[] { Loc.T("Core.State.Hidden"), Loc.T("Core.State.Hidden") }),
+                    "hotkey list reports both actually hidden icons as hidden without any stale visible duplicate");
                 vm.ToggleAllTrayIcons();
                 Check(WaitForDisplayState(safe, true) && !config.HiddenBackups.ContainsKey("ambiguous") &&
                     SpinWait.SpinUntil(() => TrayIconController.IsIconDisplayed(original.Hwnd, identity), 1500) &&
                     config.HiddenBackups.ContainsKey("old"), "hotkey restores the GUID and the path-denied UID without touching unrelated backup");
-                using (var duplicateUid = root.CreateSubKey("duplicateUID"))
+                using (var duplicateUid = root.CreateSubKey("zzDuplicateUID"))
                 {
                     duplicateUid.SetValue("ExecutablePath", otherExe);
                     duplicateUid.SetValue("UID", (int)safe.Uid);
                 }
                 vm.ToggleAllTrayIcons();
-                Check(WaitForDisplayState(safe, true) &&
-                    !config.HiddenBackups.ContainsKey("safe") && !config.HiddenBackups.ContainsKey("duplicateUID"),
-                    "path-denied UID remains visible if multiple registry rows could describe the callback");
-                vm.ToggleAllTrayIcons(); // restore the independent GUID
-                root.DeleteSubKey("duplicateUID");
+                Check(WaitForDisplayState(safe, false) && config.HiddenBackups["safe"].WindowBound &&
+                    !config.HiddenBackups.ContainsKey("zzDuplicateUID") && vm.Icons.All(i => i.SubKeyName != "zzDuplicateUID"),
+                    "path-denied UID duplicates for the same verified file hide once and show once in the list");
+                vm.ToggleAllTrayIcons();
+                Check(WaitForDisplayState(safe, true) && vm.Icons.Single(i => i.SubKeyName == "safe").StateText == Loc.T("Core.State.Visible"),
+                    "second hotkey restores a deduplicated UID and its visible label");
+                root.DeleteSubKey("zzDuplicateUID");
+                var competitorDir = Directory.CreateDirectory(Path.Combine(aliasDir.FullName, "competitor"));
+                var competitorPath = Path.Combine(competitorDir.FullName, Path.GetFileName(otherExe));
+                File.Copy(otherExe, competitorPath);
+                using (var competingUid = root.CreateSubKey("competingUID"))
+                {
+                    competingUid.SetValue("ExecutablePath", competitorPath);
+                    competingUid.SetValue("UID", (int)safe.Uid);
+                }
+                vm.HideAll();
+                Check(WaitForDisplayState(safe, true) && !config.HiddenBackups.ContainsKey("safe") &&
+                    !config.HiddenBackups.ContainsKey("competingUID") &&
+                    vm.Icons.Single(i => i.SubKeyName == "safe").IsStatusUnverified,
+                    "explicit hide skips different-binary UID conflicts and does not report the row as visible or hidden");
+                vm.RestoreAll();
+                root.DeleteSubKey("competingUID");
+                File.Delete(competitorPath);
+                competitorDir.Delete();
+
+                vm.HideAll();
+                var manuallyHidden = config.HiddenBackups["safe"];
+                var newer = NewNid(new Target(safe.Hwnd, 920));
+                newer.uFlags = 2;
+                newer.hIcon = System.Drawing.SystemIcons.Information.Handle;
+                Check(Shell_NotifyIcon(0, ref newer), "a distinct new UID registers after the manual hide");
+                try
+                {
+                    using var row = root.CreateSubKey("new");
+                    row.SetValue("ExecutablePath", otherExe);
+                    row.SetValue("UID", 920);
+                    var newlyAdded = new Target(safe.Hwnd, 920);
+                    vm.ToggleAllTrayIcons();
+                    Check(WaitForDisplayState(newlyAdded, false) && config.HiddenBackups.ContainsKey("new"),
+                        "a manual batch does not consume the next hotkey hide");
+                    vm.ToggleAllTrayIcons();
+                    Check(WaitForDisplayState(newlyAdded, true) && WaitForDisplayState(safe, false) &&
+                        ReferenceEquals(config.HiddenBackups["safe"], manuallyHidden) && !config.HiddenBackups.ContainsKey("new"),
+                        "second press restores only the new hotkey batch and leaves the manual batch hidden");
+                }
+                finally
+                {
+                    Shell_NotifyIcon(NIM_DELETE, ref newer);
+                    root.DeleteSubKey("new");
+                }
+                vm.RestoreAll();
                 vm.ToggleAllTrayIcons();
                 Check(WaitForDisplayState(safe, false) && config.HiddenBackups["safe"].WindowBound,
                     "completed batch permits the next path-denied hide cycle");
@@ -237,6 +298,10 @@ internal static class Program
             if (!verified.HasExited) verified.Kill();
             Registry.CurrentUser.DeleteSubKeyTree(registryPath, false);
             if (File.Exists(alias)) File.Delete(alias);
+            var competitorDir = Path.Combine(aliasDir.FullName, "competitor");
+            var competitorPath = Path.Combine(competitorDir, Path.GetFileName(otherExe));
+            if (File.Exists(competitorPath)) File.Delete(competitorPath);
+            if (Directory.Exists(competitorDir)) Directory.Delete(competitorDir);
             aliasDir.Delete();
         }
     }

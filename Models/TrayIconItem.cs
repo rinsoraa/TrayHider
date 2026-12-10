@@ -130,7 +130,20 @@ public sealed class TrayIconItem : INotifyPropertyChanged
         }
     }
 
-    public string StateText => RestoreBlocked && IsHidden ? CoreText.T("Core.State.Pending") : IsHidden
+    private bool _isStatusUnverified;
+    public bool IsStatusUnverified
+    {
+        get => _isStatusUnverified;
+        set
+        {
+            if (_isStatusUnverified == value) return;
+            _isStatusUnverified = value;
+            OnPropertyChanged(nameof(StateText));
+        }
+    }
+
+    public string StateText => RestoreBlocked && IsHidden ? CoreText.T("Core.State.Pending") :
+        _isStatusUnverified ? CoreText.T("Core.State.Unverified") : IsHidden
         ? CoreText.T("Core.State.Hidden")
         : _callbackDegraded ? CoreText.T("Core.State.Degraded") : CoreText.T("Core.State.Visible");
 
