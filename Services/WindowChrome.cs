@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -35,9 +34,10 @@ internal static class WindowChrome
         var isDark = IsSystemDarkMode();
 
         TrySetRoundedCorners(handle);
+        // 保留云母背景，客户区由 WPF 不透明绘制。若将玻璃边框扩展到整个窗口，
+        // 绘制路径丢失 alpha 时 DWM 会把背景色叠加到内容上，导致界面发白（#7）。
         TrySetBackdrop(handle, DWMSBT_MAINWINDOW);
         TrySetDarkMode(handle, isDark);
-        TryExtendFrame(handle);
 
         ApplyThemeResources(window, isDark);
     }
@@ -109,28 +109,6 @@ internal static class WindowChrome
         }
     }
 
-    /// <summary>
-    /// 让 Mica 材质透到客户区。需要 DWM 扩展边框，否则只有标题栏是云母。
-    /// </summary>
-    private static void TryExtendFrame(IntPtr handle)
-    {
-        try
-        {
-            var margins = new NativeMethods.MARGINS
-            {
-                leftWidth = -1,
-                rightWidth = -1,
-                topHeight = -1,
-                bottomHeight = -1
-            };
-            NativeMethods.DwmExtendFrameIntoClientArea(handle, ref margins);
-        }
-        catch
-        {
-            // 忽略
-        }
-    }
-
     // ---------------------------------------------------------------- 主题探测
 
     /// <summary>读取注册表判断系统是否处于深色模式。</summary>
@@ -156,10 +134,7 @@ internal static class WindowChrome
         var resources = Application.Current?.Resources;
         if (resources == null) return;
 
-        // 说明：窗口背景必须用 DWM 扩展边框让云母透出来。
-        // 若把 Background 设成 alpha=0，WPF 在非 AllowsTransparency 窗口上
-        // 会把它合成为不透明黑色，导致界面发黑。
-        // 因此这里给一个接近云母基色的极浅色/极深色作为底，再由 DWM 叠加材质。
+        // WPF 用不透明底色绘制客户区，半透明卡片在该底色上合成。
         if (dark)
         {
             resources["App.Background"] = Brush(0xFF, 0x20, 0x20, 0x20);

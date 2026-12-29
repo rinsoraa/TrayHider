@@ -55,7 +55,10 @@ dotnet publish TrayHider.csproj -c Release -r win-x64 -p:PublishProfile=lite-win
 ~~~powershell
 dotnet run -c Release --project tests/TrayHider.Checks
 dotnet run -c Release --project tests/TrayHider.TrayModeChecks
+dotnet run -c Release --project tests/TrayHider.TrayModeChecks -- --window-chrome
 ~~~
+
+最后一条命令会短暂显示一个测试窗口，模拟透明度通道丢失，检查首次显示和隐藏后恢复时屏幕上的颜色。
 
 发包前可用 [启动冒烟脚本](scripts/smoke-test.ps1) 验证实际构建出的可执行文件。
 

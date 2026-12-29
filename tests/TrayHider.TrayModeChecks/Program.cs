@@ -22,6 +22,7 @@ using TrayHider.ViewModels;
 //
 // 运行：dotnet run -c Release --project tests/TrayHider.TrayModeChecks
 //      加 --no-icon 只跑 B/D 这类不建图标的检查。
+//      加 --window-chrome 只检查初次显示和恢复时的窗口合成，需要交互式桌面。
 
 internal static class Program
 {
@@ -34,6 +35,12 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--host")
         {
             RunHost();
+            return;
+        }
+
+        if (args.Contains("--window-chrome"))
+        {
+            WindowChromeChecks.Run();
             return;
         }
 

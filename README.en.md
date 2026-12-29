@@ -55,7 +55,10 @@ Run the regression checks. The tray checks need an interactive Windows desktop:
 ~~~powershell
 dotnet run -c Release --project tests/TrayHider.Checks
 dotnet run -c Release --project tests/TrayHider.TrayModeChecks
+dotnet run -c Release --project tests/TrayHider.TrayModeChecks -- --window-chrome
 ~~~
+
+The last command briefly opens a test window and simulates a lost alpha channel. It checks the on-screen color at startup and after hiding and restoring the window.
 
 Before packaging, use the [startup smoke test](scripts/smoke-test.ps1) to verify the actual executable.
 

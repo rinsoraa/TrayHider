@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using TrayHider.Services;
 using TrayHider.ViewModels;
@@ -53,13 +54,15 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
 
     public string ConfigPathText => AppConfig.ConfigPath;
 
-    /// <summary>页脚版本号：取程序集版本，避免每次发版漏改文案。</summary>
+    /// <summary>页脚保留测试版后缀，省略构建时附加的提交哈希。</summary>
     public string FooterText
     {
         get
         {
-            var version = typeof(SettingsWindow).Assembly.GetName().Version;
-            var text = version == null ? "v?" : $"v{version.Major}.{version.Minor}.{version.Build}";
+            var assembly = typeof(SettingsWindow).Assembly;
+            var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+                ?.InformationalVersion.Split('+')[0] ?? assembly.GetName().Version?.ToString(3) ?? "?";
+            var text = $"v{version}";
             return (Loc.CurrentLanguage == Loc.Chinese ? "托盘图标管家 " : "TrayHider ") + text;
         }
     }
