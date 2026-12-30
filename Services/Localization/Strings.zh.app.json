@@ -1,6 +1,6 @@
 {
   "App.Title": "托盘图标管家",
-  "App.AlreadyRunning": "托盘图标管家已经在运行中（可能还是旧版本）。\n\n· 如果托盘里有它的图标：右键 → 「退出」，再重新打开新版本；\n· 如果图标被隐藏了：用全局快捷键唤出主窗口，在设置页退出后再打开新版本。",
+  "App.AlreadyRunning": "托盘图标管家已在运行。\n\n请右键点击托盘图标并选择「退出」。如果图标已隐藏，请再次打开正在运行的版本，或用已设置的快捷键唤出主窗口，从设置页退出后再启动新版本。",
   "App.Menu.OpenMain": "打开主窗口",
   "App.Menu.HideAllTrayIcons": "隐藏全部托盘图标",
   "App.Menu.ShowAllTrayIcons": "显示全部托盘图标",
@@ -13,7 +13,6 @@
   "App.Status.RestartElevated": "已请求以管理员身份重新启动",
   "App.Status.HotkeyFailed": "快捷键注册失败（可能被系统或其他软件占用）：{0}；可在设置中修改。",
   "App.Error.HotkeyNotReady": "快捷键窗口尚未就绪。",
-  "App.Hotkey.UnavailableDefaults": "以下默认组合已被占用，已保存但暂不能触发：{0}。可单独修改这几项。",
   "App.Tray.Tooltip": "托盘图标管家",
   "App.RunOnce.ScheduleFail": "创建定时任务失败：{0}",
   "App.RunOnce.ScheduleRemoved": "已关闭定时应用隐藏状态的任务。",

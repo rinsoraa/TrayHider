@@ -138,6 +138,9 @@ internal static class WindowChrome
         if (dark)
         {
             resources["App.Background"] = Brush(0xFF, 0x20, 0x20, 0x20);
+            resources["App.ListBackground"] = Brush(0xFF, 0x2C, 0x2C, 0x2C);
+            resources["App.ListHover"] = Brush(0xFF, 0x38, 0x38, 0x38);
+            resources["App.ListSelected"] = Brush(0xFF, 0x22, 0x40, 0x52);
             resources["App.CardBackground"] = Brush(0x30, 0xFF, 0xFF, 0xFF);
             resources["App.CardBackgroundHover"] = Brush(0x45, 0xFF, 0xFF, 0xFF);
             resources["App.TextPrimary"] = Brush(0xFF, 0xFF, 0xFF, 0xFF);
@@ -154,6 +157,9 @@ internal static class WindowChrome
         else
         {
             resources["App.Background"] = Brush(0xFF, 0xF3, 0xF3, 0xF3);
+            resources["App.ListBackground"] = Brush(0xFF, 0xFF, 0xFF, 0xFF);
+            resources["App.ListHover"] = Brush(0xFF, 0xF3, 0xF6, 0xFA);
+            resources["App.ListSelected"] = Brush(0xFF, 0xE6, 0xF1, 0xFC);
             resources["App.CardBackground"] = Brush(0xB8, 0xFF, 0xFF, 0xFF);
             resources["App.CardBackgroundHover"] = Brush(0xD8, 0xFF, 0xFF, 0xFF);
             resources["App.TextPrimary"] = Brush(0xFF, 0x1A, 0x1A, 0x1A);

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:services="clr-namespace:TrayHider.Services"
         Title="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Title]}"
-        Width="600" Height="760"
+        Width="680" Height="676"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource App.Background}"
@@ -11,6 +11,7 @@
         FontSize="{DynamicResource App.FontSize.Body}"
         Foreground="{DynamicResource App.TextPrimary}"
         UseLayoutRounding="True"
+        TextOptions.TextRenderingMode="ClearType"
         WindowStyle="None">
 
     <Window.Resources>
@@ -62,22 +63,13 @@
                                           IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="Chrome"
-                                                Background="{DynamicResource App.ControlFill}"
-                                                BorderBrush="{DynamicResource App.Border}"
-                                                BorderThickness="1"
-                                                CornerRadius="6"
-                                                Padding="10,6">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Style.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter Property="Background" Value="{DynamicResource App.ControlFillHover}" />
-                                                        </Trigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                        </Border>
+                                        <Border x:Name="Chrome" Background="{DynamicResource App.ControlFill}"
+                                                BorderBrush="{DynamicResource App.Border}" BorderThickness="1" CornerRadius="6" />
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource App.ControlFillHover}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                 </ToggleButton.Template>
                             </ToggleButton>
@@ -103,7 +95,7 @@
                                    AllowsTransparency="True"
                                    IsOpen="{TemplateBinding IsDropDownOpen}"
                                    Placement="Bottom"
-                                   PopupAnimation="Fade"
+                                   PopupAnimation="None"
                                    StaysOpen="False"
                                    Focusable="False">
                                 <Border Background="{DynamicResource App.ControlFill}"
@@ -128,513 +120,462 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimScrollBar}" />
+        <Style x:Key="SettingsPage" TargetType="ScrollViewer">
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="Padding" Value="24,0,24,14" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+        <Style x:Key="GroupLabel" TargetType="TextBlock">
+            <Setter Property="Margin" Value="2,14,0,7" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+        </Style>
+        <Style x:Key="GroupCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource App.ListBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource App.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="16,2" />
+        </Style>
+        <Style x:Key="OptionRow" TargetType="DockPanel">
+            <Setter Property="Margin" Value="0,10" />
+            <Setter Property="MinHeight" Value="38" />
+        </Style>
+        <Style x:Key="OptionTitle" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style x:Key="OptionHint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,3,0,0" />
+        </Style>
+        <Style x:Key="OptionSwitch" TargetType="CheckBox" BasedOn="{StaticResource ToggleSwitch}">
+            <Setter Property="DockPanel.Dock" Value="Right" />
+            <Setter Property="Margin" Value="20,0,0,0" />
+        </Style>
+        <Style x:Key="OptionButton" TargetType="Button" BasedOn="{StaticResource StandardButton}">
+            <Setter Property="DockPanel.Dock" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="18,0,0,0" />
+            <Setter Property="MinWidth" Value="100" />
+        </Style>
+        <Style x:Key="UpdateSwitch" TargetType="CheckBox" BasedOn="{StaticResource OptionSwitch}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                    <Setter Property="IsEnabled" Value="False" />
+                </DataTrigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 文字和清除区属于同一个按钮。始终预留右侧空间，悬停时组合键不会移位。 -->
+        <Style x:Key="HotkeyEditor" TargetType="Button">
+            <Setter Property="Width" Value="216" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+            <Setter Property="Background" Value="{DynamicResource App.ControlFill}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource App.Border}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="1" CornerRadius="6">
+                            <Grid>
+                                <TextBlock x:Name="Label" Text="{TemplateBinding Content}" VerticalAlignment="Center"
+                                           Margin="13,0,8,0" TextTrimming="CharacterEllipsis" />
+                                <Border x:Name="ClearArea" Visibility="Hidden" HorizontalAlignment="Right" Width="34"
+                                        Background="Transparent" ToolTip="{Binding ClearTip}"
+                                        MouseLeftButtonDown="ClearArea_MouseLeftButtonDown"
+                                        MouseLeftButtonUp="ClearArea_MouseLeftButtonUp">
+                                    <Grid Width="16" Height="16">
+                                        <Ellipse x:Name="ClearCircle" Fill="{DynamicResource App.TextSecondary}" />
+                                        <Path Data="M 5,5 L 11,11 M 5,11 L 11,5" StrokeThickness="1.5"
+                                              Stroke="{DynamicResource App.ListBackground}" />
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource App.ListHover}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource App.TextTertiary}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding HasHotkey}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter TargetName="Label" Property="Margin" Value="13,0,34,0" />
+                                <Setter TargetName="Label" Property="ToolTip" Value="{Binding ButtonText}" />
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding HasHotkey}" Value="True" />
+                                    <Condition Binding="{Binding IsRecording}" Value="False" />
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter TargetName="ClearArea" Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                            <Trigger SourceName="ClearArea" Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ClearCircle" Property="Fill" Value="{DynamicResource App.Accent}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsRecording}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource App.Accent}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource App.Accent}" />
+                                <Setter Property="Background" Value="{DynamicResource App.ListSelected}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter TargetName="Label" Property="Margin" Value="13,0,8,0" />
+                                <Setter TargetName="Label" Property="ToolTip" Value="{x:Null}" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
-    <Border Background="{DynamicResource App.Background}">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
+    <Grid Background="{DynamicResource App.Background}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="54" />
+        </Grid.RowDefinitions>
 
-            <!-- 标题栏 -->
-            <Grid Grid.Row="0" Height="48" Background="Transparent"
-                  MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
-                <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Title]}"
-                           Margin="20,0,0,0"
-                           VerticalAlignment="Center"
-                           FontSize="{DynamicResource App.FontSize.Subtitle}"
-                           FontWeight="SemiBold" />
-                <Button Style="{StaticResource CaptionCloseButton}"
-                        HorizontalAlignment="Right"
-                        VerticalAlignment="Top"
-                        Margin="0,6,8,0"
-                        Click="Close_Click">
-                    <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
-                </Button>
-            </Grid>
-
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0">
-                <StackPanel Margin="20,4,20,24">
-
-                    <!-- ==================== 启动与后台 ==================== -->
-                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Startup]}"
-                               Margin="2,0,0,8"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               Foreground="{DynamicResource App.TextSecondary}" />
-
-                    <Border Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="4">
-                        <StackPanel>
-                            <!-- 开机自启 -->
-                            <Grid Margin="14,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.AutoStart.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.AutoStart.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          IsChecked="{Binding RunAtStartup, Mode=TwoWay}" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="14,0" />
-                            <Grid Margin="14,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Description]}"
-                                               Margin="0,3,0,0" TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox Grid.Column="1" Style="{StaticResource ToggleSwitch}"
-                                          AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Title]}"
-                                          IsChecked="{Binding StartMinimizedToTray, Mode=TwoWay}" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="14,0" />
-
-                            <!-- 隐藏自身托盘图标 -->
-                            <Grid Margin="14,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideSelfTray.Title]}" />
-                                    <TextBlock Text="{Binding SelfIconHint}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          IsChecked="{Binding HideSelfTrayIcon, Mode=TwoWay}" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="14,0" />
-
-                            <!-- 关闭行为 -->
-                            <Grid Margin="14,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.MinimizeToTray.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.MinimizeToTray.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- ==================== 窗口隐藏 ==================== -->
-                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.WindowHiding]}"
-                               Margin="2,22,0,8"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               Foreground="{DynamicResource App.TextSecondary}" />
-
-                    <Border x:Name="WindowOptionsCard"
-                            Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="4">
-                        <StackPanel>
-                            <Grid Margin="14,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideAppTrayWithWindow.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideAppTrayWithWindow.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          IsChecked="{Binding HideAppTrayIconWithWindow, Mode=TwoWay}" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="14,0" />
-
-                            <Grid Margin="14,12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreWindowsOnExit.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreWindowsOnExit.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          IsChecked="{Binding RestoreWindowsOnExit, Mode=TwoWay}" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- ==================== 权限 ==================== -->
-                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Permission]}"
-                               Margin="2,22,0,8"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               Foreground="{DynamicResource App.TextSecondary}" />
-
-                    <Border Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="14,12">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Permission.Current]}" />
-                                <TextBlock Text="{Binding ElevationHint, RelativeSource={RelativeSource AncestorType=Window}}"
-                                           Margin="0,3,0,0"
-                                           TextWrapping="Wrap"
-                                           FontSize="{DynamicResource App.FontSize.Caption}"
-                                           Foreground="{DynamicResource App.TextTertiary}" />
-                            </StackPanel>
-                            <Button Grid.Column="1"
-                                    x:Name="RelaunchElevatedButton"
-                                    Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Permission.Relaunch]}"
-                                    Style="{StaticResource StandardButton}"
-                                    VerticalAlignment="Center"
-                                    Click="RelaunchElevated_Click" />
-                        </Grid>
-                    </Border>
-
-                    <!-- ==================== 界面与运行方式 ==================== -->
-                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Language.Group]}"
-                               Margin="2,22,0,8"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               Foreground="{DynamicResource App.TextSecondary}" />
-
-                    <Border Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="14,12">
-                        <StackPanel>
-                            <!-- 语言 -->
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <!-- 标题固定显示中英两种文字，说明文字仍随语言本地化 -->
-                                    <TextBlock Text="语言 / Language" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Language.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <ComboBox x:Name="LanguageCombo"
-                                          Grid.Column="1"
-                                          Width="180"
-                                          Style="{StaticResource AppComboBox}"
-                                          ToolTip="{Binding SelectedLanguage.Label, RelativeSource={RelativeSource AncestorType=Window}}"
-                                          VerticalAlignment="Center"
-                                          ItemsSource="{Binding LanguageOptions, RelativeSource={RelativeSource AncestorType=Window}}"
-                                          DisplayMemberPath="Label"
-                                          SelectedValuePath="Value"
-                                          SelectedValue="{Binding SelectedLanguageValue, Mode=TwoWay, RelativeSource={RelativeSource AncestorType=Window}}" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="0,14,0,14" />
-
-                            <!-- 隐藏图标后退出（不常驻）：登录后应用隐藏并退出；是否周期轮询由下面的子选项决定。 -->
-                            <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOnce.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOnce.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox x:Name="RunOnceToggle"
-                                          Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center"
-                                          IsChecked="{Binding RunOnceEnabled, Mode=TwoWay, RelativeSource={RelativeSource AncestorType=Window}}" />
-                            </Grid>
-
-                            <!-- 轮询子选项：仅在启用不常驻模式后出现 -->
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="0,10,0,10"
-                                    Visibility="{Binding PollingRowVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
-                            <Grid Margin="0,0,0,6"
-                                  Visibility="{Binding PollingRowVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOncePolling.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOncePolling.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <CheckBox x:Name="RunOncePollingToggle"
-                                          Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center"
-                                          IsChecked="{Binding RunOncePolling, Mode=TwoWay, RelativeSource={RelativeSource AncestorType=Window}}" />
-                            </Grid>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- ==================== 快捷键 ==================== -->
-                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Hotkeys]}"
-                               Margin="2,22,0,8"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               Foreground="{DynamicResource App.TextSecondary}" />
-
-                    <Border Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="14,10">
-                        <StackPanel>
-                        <ItemsControl x:Name="HotkeyList">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="0,7">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Title}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       ToolTip="{Binding Title}" />
-                                            <TextBlock Text="{Binding Description}"
-                                                       Margin="0,3,0,0"
-                                                       TextWrapping="Wrap"
-                                                       FontSize="{DynamicResource App.FontSize.Caption}"
-                                                       Foreground="{DynamicResource App.TextTertiary}" />
-                                        </StackPanel>
-
-                                        <Border Grid.Column="1"
-                                                Background="{DynamicResource App.ControlFill}"
-                                                BorderBrush="{DynamicResource App.Border}"
-                                                BorderThickness="1"
-                                                CornerRadius="6"
-                                                Padding="10,5"
-                                                Margin="0,0,8,0"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Text}"
-                                                       FontFamily="Consolas"
-                                                       FontSize="{DynamicResource App.FontSize.Caption}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       MaxWidth="200"
-                                                       ToolTip="{Binding Text}" />
-                                        </Border>
-
-                                        <Button Grid.Column="2"
-                                                Content="×"
-                                                Style="{StaticResource StandardButton}"
-                                                MinWidth="30"
-                                                Width="30"
-                                                Padding="8,3"
-                                                Margin="0,0,8,0"
-                                                ToolTip="{Binding ClearTip}"
-                                                Visibility="{Binding ClearButtonVisibility}"
-                                                VerticalAlignment="Center"
-                                                Click="HotkeyClear_Click" />
-
-                                        <Button Grid.Column="3"
-                                                Content="{Binding ButtonText}"
-                                                Style="{StaticResource StandardButton}"
-                                                MinWidth="150"
-                                                Padding="10,3"
-                                                VerticalAlignment="Center"
-                                                Click="HotkeyRow_Click" />
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <Grid Margin="0,10,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <CheckBox x:Name="WinModifierToggle"
-                                      Grid.Column="0"
-                                      Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Hotkeys.WinCheck]}"
-                                      ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Hotkeys.WinCheckTip]}"
-                                      VerticalAlignment="Center"
-                                      FontSize="{DynamicResource App.FontSize.Caption}" />
-
-                            <Button Grid.Column="1"
-                                    Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Hotkeys.Reset]}"
-                                    Style="{StaticResource StandardButton}"
-                                    ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Hotkeys.ResetTip]}"
-                                    VerticalAlignment="Center"
-                                    Click="ResetHotkeys_Click" />
-                        </Grid>
-
-                        <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Hotkeys.Hint]}"
-                                   Margin="0,8,0,2"
-                                   TextWrapping="Wrap"
-                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                   Foreground="{DynamicResource App.TextTertiary}" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- ==================== 关于与操作 ==================== -->
-                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Other]}"
-                               Margin="2,22,0,8"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               Foreground="{DynamicResource App.TextSecondary}" />
-
-                    <Border Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="14,12">
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreAll.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreAll.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <Button Grid.Column="1"
-                                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.RestoreAll]}"
-                                        Style="{StaticResource StandardButton}"
-                                        VerticalAlignment="Center"
-                                        Click="RestoreAll_Click" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="0,14,0,14" />
-
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Repair.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Repair.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <Button Grid.Column="1"
-                                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Repair.Button]}"
-                                        Style="{StaticResource StandardButton}"
-                                        VerticalAlignment="Center"
-                                        Click="RepairDegraded_Click" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="0,14,0,14" />
-
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.ConfigPath.Title]}" />
-                                    <TextBlock Text="{Binding ConfigPathText}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <Button Grid.Column="1"
-                                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.ConfigPath.Open]}"
-                                        Style="{StaticResource StandardButton}"
-                                        VerticalAlignment="Center"
-                                        Click="OpenConfigDir_Click" />
-                            </Grid>
-
-                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="0,14,0,14" />
-
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Exit.Title]}" />
-                                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Exit.Description]}"
-                                               Margin="0,3,0,0"
-                                               TextWrapping="Wrap"
-                                               FontSize="{DynamicResource App.FontSize.Caption}"
-                                               Foreground="{DynamicResource App.TextTertiary}" />
-                                </StackPanel>
-                                <Button Grid.Column="1"
-                                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Exit.Button]}"
-                                        Style="{StaticResource StandardButton}"
-                                        VerticalAlignment="Center"
-                                        Click="Exit_Click" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="{Binding FooterText, RelativeSource={RelativeSource AncestorType=Window}}"
-                               Margin="2,22,0,0"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               Foreground="{DynamicResource App.TextTertiary}" />
-                </StackPanel>
-            </ScrollViewer>
+        <Grid Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+            <StackPanel Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                <Image Source="/TrayHider;component/Assets/app.png" Width="20" Height="20" RenderOptions.BitmapScalingMode="HighQuality" />
+                <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Title]}" VerticalAlignment="Center" Margin="9,0,0,0" FontSize="13" />
+            </StackPanel>
+            <Button Style="{StaticResource CaptionCloseButton}" HorizontalAlignment="Right" Margin="0,0,6,0"
+                    AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Close]}" Click="Close_Click">
+                <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+            </Button>
         </Grid>
-    </Border>
+
+        <Border Grid.Row="1" Margin="24,0" BorderBrush="{DynamicResource App.Border}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="GeneralTab" Style="{StaticResource SectionTab}" GroupName="SettingsPage" IsChecked="True"
+                             Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Tab.General]}" />
+                <RadioButton x:Name="HotkeysTab" Style="{StaticResource SectionTab}" GroupName="SettingsPage" Margin="28,0,0,0"
+                             Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Tab.Hotkeys]}" />
+                <RadioButton x:Name="AdvancedTab" Style="{StaticResource SectionTab}" GroupName="SettingsPage" Margin="28,0,0,0"
+                             Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Tab.Advanced]}" />
+            </StackPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="2" Style="{StaticResource SettingsPage}"
+                      Visibility="{Binding IsChecked, ElementName=GeneralTab, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <TextBlock Style="{StaticResource GroupLabel}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Startup]}" />
+                <Border Style="{StaticResource GroupCard}">
+                    <StackPanel>
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <ComboBox x:Name="LanguageCombo" DockPanel.Dock="Right" Width="160" Margin="20,0,0,0"
+                                      VerticalAlignment="Center" Style="{StaticResource AppComboBox}"
+                                      ItemsSource="{Binding LanguageOptions, RelativeSource={RelativeSource AncestorType=Window}}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                      SelectedValue="{Binding SelectedLanguageValue, Mode=TwoWay, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="语言 / Language" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Language.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <CheckBox Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.AutoStart.Title]}"
+                                      IsChecked="{Binding RunAtStartup, Mode=TwoWay}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.AutoStart.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.AutoStart.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <CheckBox Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Title]}"
+                                      IsChecked="{Binding StartMinimizedToTray, Mode=TwoWay}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.StartInTray.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <CheckBox Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.MinimizeToTray.Title]}"
+                                      IsChecked="{Binding MinimizeToTrayOnClose, Mode=TwoWay}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.MinimizeToTray.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.MinimizeToTray.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <CheckBox Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideSelfTray.Title]}"
+                                      IsChecked="{Binding HideSelfTrayIcon, Mode=TwoWay}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideSelfTray.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding SelfIconHint}" />
+                            </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+                <TextBlock Style="{StaticResource GroupLabel}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.WindowHiding]}" />
+                <Border x:Name="WindowOptionsCard" Style="{StaticResource GroupCard}">
+                    <StackPanel>
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <CheckBox Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideAppTrayWithWindow.Title]}"
+                                      IsChecked="{Binding HideAppTrayIconWithWindow, Mode=TwoWay}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideAppTrayWithWindow.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.HideAppTrayWithWindow.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <CheckBox Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreWindowsOnExit.Title]}"
+                                      IsChecked="{Binding RestoreWindowsOnExit, Mode=TwoWay}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreWindowsOnExit.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreWindowsOnExit.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <ScrollViewer Grid.Row="2" Style="{StaticResource SettingsPage}"
+                      Visibility="{Binding IsChecked, ElementName=HotkeysTab, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <TextBlock Style="{StaticResource GroupLabel}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Hotkeys]}" />
+                <Border Style="{StaticResource GroupCard}">
+                    <ItemsControl x:Name="HotkeyList" AlternationCount="{Binding Items.Count, RelativeSource={RelativeSource Self}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel MinHeight="76">
+                                    <Border x:Name="Divider" DockPanel.Dock="Top" Height="1" Background="{DynamicResource App.Divider}" />
+                                    <Button x:Name="HotkeyButton" DockPanel.Dock="Right" Margin="16,0,0,0"
+                                            Style="{StaticResource HotkeyEditor}" Content="{Binding ButtonText}"
+                                            AutomationProperties.HelpText="{Binding Title}" Click="HotkeyRow_Click" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Title}" />
+                                        <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Description}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource Self}}" Value="0">
+                                        <Setter TargetName="Divider" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+                <TextBlock Margin="2,12,0,0" Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Hotkeys.Hint]}" />
+                <TextBlock x:Name="HotkeyError" Margin="2,8,0,0" TextWrapping="Wrap" FontSize="13"
+                           Foreground="{DynamicResource App.Accent}" AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <ScrollViewer x:Name="AdvancedPage" Grid.Row="2" Style="{StaticResource SettingsPage}"
+                      Visibility="{Binding IsChecked, ElementName=AdvancedTab, Converter={StaticResource BoolToVisibility}}">
+            <StackPanel>
+                <StackPanel x:Name="UpdatesSection" IsEnabled="{Binding SupportsUpdates, FallbackValue=False}">
+                    <TextBlock Style="{StaticResource GroupLabel}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Title]}" />
+                    <Border Style="{StaticResource GroupCard}">
+                        <StackPanel>
+                            <DockPanel Style="{StaticResource OptionRow}">
+                                <Button x:Name="CheckUpdatesButton" Click="CheckUpdates_Click"
+                                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Check]}"
+                                        Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibilityInverse}}">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource OptionButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                                    <Setter Property="IsEnabled" Value="False" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="CurrentUpdateVersion" Style="{StaticResource OptionTitle}">
+                                        <TextBlock.Text>
+                                            <MultiBinding StringFormat="{}{0} {1}  ·  {2}">
+                                                <Binding Source="{x:Static services:Loc.Instance}" Path="[Updates.Current]" />
+                                                <Binding Path="CurrentVersion" />
+                                                <Binding Path="Flavor" />
+                                            </MultiBinding>
+                                        </TextBlock.Text>
+                                    </TextBlock>
+                                    <TextBlock x:Name="UpdateStatus" Style="{StaticResource OptionHint}" Text="{Binding Status}"
+                                               AutomationProperties.LiveSetting="Polite" />
+                                </StackPanel>
+                            </DockPanel>
+                            <StackPanel x:Name="UpdateOffer" Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVisibility}}"
+                                        Margin="0,0,0,12">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource OptionHint}" Text="{Binding SizeText}" Margin="12,0,0,0" />
+                                    <TextBlock x:Name="OfferedUpdateVersion" Style="{StaticResource OptionTitle}" Foreground="{DynamicResource App.Accent}">
+                                        <TextBlock.Text>
+                                            <MultiBinding StringFormat="{}{0} {1}">
+                                                <Binding Source="{x:Static services:Loc.Instance}" Path="[Updates.ReleaseNotes]" />
+                                                <Binding Path="AvailableVersion" />
+                                            </MultiBinding>
+                                        </TextBlock.Text>
+                                    </TextBlock>
+                                </DockPanel>
+                                <ScrollViewer MaxHeight="113" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <TextBlock x:Name="UpdateNotes" Style="{StaticResource OptionHint}" Text="{Binding Notes}" Margin="0,5,6,0"
+                                               LineHeight="18" LineStackingStrategy="BlockLineHeight" />
+                                </ScrollViewer>
+                                <TextBlock x:Name="UpdateBlockedHint" Style="{StaticResource OptionHint}" Margin="0,8,0,0"
+                                           Visibility="{Binding HasHiddenWindows, Converter={StaticResource BoolToVisibility}}"
+                                           Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.HiddenWindows]}" />
+                                <DockPanel Margin="0,12,0,0" Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVisibility}}">
+                                    <Button x:Name="CancelUpdateButton" Style="{StaticResource OptionButton}" Click="CancelUpdate_Click"
+                                            Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.Cancel]}" />
+                                    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
+                                               Text="{Binding Progress, StringFormat={}{0}%}" />
+                                    <ProgressBar Height="5" VerticalAlignment="Center" Value="{Binding Progress, Mode=OneWay}"
+                                                 Foreground="{DynamicResource App.Accent}" Background="{DynamicResource App.Divider}" BorderThickness="0" />
+                                </DockPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0"
+                                            Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityInverse}}">
+                                    <Button x:Name="SkipUpdateButton" Style="{StaticResource StandardButton}" Click="SkipUpdate_Click"
+                                            Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Skip]}" />
+                                    <Button x:Name="LaterUpdateButton" Style="{StaticResource StandardButton}" Click="LaterUpdate_Click" Margin="8,0,0,0"
+                                            Visibility="{Binding ShowBadge, Converter={StaticResource BoolToVisibility}}"
+                                            Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Later]}" />
+                                    <Button x:Name="DownloadUpdateButton" Style="{StaticResource AccentButton}" Click="DownloadUpdate_Click" Margin="8,0,0,0"
+                                            Visibility="{Binding IsReady, Converter={StaticResource BoolToVisibilityInverse}}"
+                                            Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Download]}" />
+                                    <Button x:Name="InstallUpdateButton" Click="InstallUpdate_Click" Margin="8,0,0,0"
+                                            Visibility="{Binding IsReady, Converter={StaticResource BoolToVisibility}}"
+                                            Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Install]}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasHiddenWindows}" Value="True">
+                                                        <Setter Property="IsEnabled" Value="False" />
+                                                        <Setter Property="Opacity" Value="0.45" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                            <Border Background="{DynamicResource App.Divider}" Height="1" />
+                            <DockPanel Style="{StaticResource OptionRow}">
+                                <CheckBox x:Name="AutoCheckUpdatesToggle" Style="{StaticResource UpdateSwitch}"
+                                          AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.AutoCheck]}"
+                                          IsChecked="{Binding AutoCheck, Mode=TwoWay}" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.AutoCheck]}" />
+                                    <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.AutoCheckHint]}" />
+                                </StackPanel>
+                            </DockPanel>
+                            <Border Background="{DynamicResource App.Divider}" Height="1" />
+                            <DockPanel Style="{StaticResource OptionRow}">
+                                <CheckBox x:Name="IncludePrereleaseToggle" Style="{StaticResource UpdateSwitch}"
+                                          AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Prerelease]}"
+                                          IsChecked="{Binding IncludePrerelease, Mode=TwoWay}" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Prerelease]}" />
+                                    <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.PrereleaseHint]}" />
+                                </StackPanel>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <TextBlock Style="{StaticResource GroupLabel}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Permission]}" />
+                <Border Style="{StaticResource GroupCard}">
+                    <StackPanel>
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <Button x:Name="RelaunchElevatedButton" Style="{StaticResource OptionButton}" Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Permission.Relaunch]}"
+                                    Click="RelaunchElevated_Click" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Permission.Current]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding ElevationHint, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <CheckBox x:Name="RunOnceToggle" Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOnce.Title]}"
+                                      IsChecked="{Binding RunOnceEnabled, Mode=TwoWay, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOnce.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOnce.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" Visibility="{Binding PollingRowVisibility, RelativeSource={RelativeSource AncestorType=Window}}" />
+                        <DockPanel Style="{StaticResource OptionRow}" Visibility="{Binding PollingRowVisibility, RelativeSource={RelativeSource AncestorType=Window}}">
+                            <CheckBox x:Name="RunOncePollingToggle" Style="{StaticResource OptionSwitch}"
+                                      AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOncePolling.Title]}"
+                                      IsChecked="{Binding RunOncePolling, Mode=TwoWay, RelativeSource={RelativeSource AncestorType=Window}}" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOncePolling.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RunOncePolling.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+                <TextBlock Style="{StaticResource GroupLabel}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Group.Other]}" />
+                <Border Style="{StaticResource GroupCard}">
+                    <StackPanel>
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <Button Style="{StaticResource OptionButton}" Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.RestoreAll]}"
+                                    Click="RestoreAll_Click" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreAll.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.RestoreAll.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <Button Style="{StaticResource OptionButton}" Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Repair.Button]}"
+                                    Click="RepairDegraded_Click" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Repair.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Repair.Description]}" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="{DynamicResource App.Divider}" Height="1" />
+                        <DockPanel Style="{StaticResource OptionRow}">
+                            <Button Style="{StaticResource OptionButton}" Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.ConfigPath.Open]}"
+                                    Click="OpenConfigDir_Click" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource OptionTitle}" Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.ConfigPath.Title]}" />
+                                <TextBlock Style="{StaticResource OptionHint}" Text="{Binding ConfigPathText}" />
+                            </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="3" BorderBrush="{DynamicResource App.Divider}" BorderThickness="0,1,0,0" Margin="24,0">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource StandardButton}" VerticalAlignment="Center"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Settings.Exit.Button]}" Click="Exit_Click" />
+                <TextBlock Text="{Binding FooterText, RelativeSource={RelativeSource AncestorType=Window}}" FontSize="12"
+                           Foreground="{DynamicResource App.TextSecondary}" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+    </Grid>
 </Window>

@@ -22,7 +22,12 @@
   "Core.Hide.SelfBlocked": "不能隐藏本软件自身的托盘图标，请用设置里的「隐藏本软件的托盘图标」",
   "Core.Hide.SkippedUnsupported": "已跳过 {0}：该程序不支持托盘重建，隐藏后图标会点不动",
   "Core.Hide.StateUnsupported": "未隐藏 {0}：该图标不支持非破坏性隐藏（不会删除程序自己的注册）",
-  "Core.Hotkey.Unset": "未设置",
+  "Core.Hotkey.ShowMain": "唤出主窗口",
+  "Core.Hotkey.ToggleTrayIcons": "切换托盘图标",
+  "Core.Hotkey.ToggleHideWindow": "当前窗口",
+  "Core.Hotkey.HideAllWindows": "全部隐藏",
+  "Core.Hotkey.RestoreAllWindows": "全部恢复",
+  "Core.Hotkey.Summary": "已设置 {0} 个快捷键",
   "Core.Menu.CloseWindow": "关闭窗口",
   "Core.Menu.ShowAllWindows": "显示全部窗口",
   "Core.Menu.ShowWindow": "显示窗口",
@@ -82,7 +87,6 @@
   "Core.Window.Hide.SelectFirst": "请先勾选要隐藏的窗口",
   "Core.Window.Hide.Selected": "已隐藏 {0} 个窗口，对应程序仍在后台运行；点击托盘里各自的图标即可恢复",
   "Core.Window.HideFailedSummary": "有 {0} 个窗口隐藏失败（目标程序可能以管理员权限运行），{1} 个已隐藏到托盘的窗口列表见下",
-  "Core.Window.HotkeyHint": "快捷键：{0} 隐藏/恢复当前窗口 · {1} 隐藏全部 · {2} 恢复全部",
   "Core.Window.RefreshFailed": "刷新窗口列表失败：{0}",
   "Core.Window.Restore.Failed": "恢复「{0}」失败：窗口可能已经关闭",
   "Core.Window.Restore.NothingHidden": "当前没有被隐藏的窗口",
@@ -91,6 +95,6 @@
   "Core.Window.Restore.Selected": "已恢复 {0} 个窗口",
   "Core.Window.Selection.None": "未选择任何窗口",
   "Core.Window.Selection.Summary": "已选择 {0} 个窗口",
-  "Core.Window.Self.MinimizedToTray": "已把主窗口收到托盘，可用快捷键唤出",
-  "Core.Window.Summary": "共 {0} 个可隐藏窗口，其中 {1} 个已隐藏到托盘"
+  "Core.Window.Self.MinimizedToTray": "已将主窗口收进托盘，再次打开本软件即可唤出",
+  "Core.Window.Summary": "共 {0} 个窗口 · 已隐藏 {1} 个"
 }

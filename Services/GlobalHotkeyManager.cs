@@ -47,8 +47,7 @@ internal sealed class GlobalHotkeyManager(Func<int, HotkeyBinding, bool> registe
     }
 
     /// <summary>成功后才提交配置；冲突不会覆盖旧配置，也不会把用户主动清空的项目重新注册。</summary>
-    public bool TryApply(AppConfig config, IReadOnlyDictionary<string, HotkeyBinding> changes, out string error,
-        List<string>? unavailableOnReset = null)
+    public bool TryApply(AppConfig config, IReadOnlyDictionary<string, HotkeyBinding> changes, out string error)
     {
         error = string.Empty;
         foreach (var (action, candidate) in changes)
@@ -86,13 +85,6 @@ internal sealed class GlobalHotkeyManager(Func<int, HotkeyBinding, bool> registe
                 var id = IdOf(action);
                 if (!Add(id, candidate))
                 {
-                    // 显式重置时应保存全部默认值：一个默认键冲突不应阻止其余四项恢复。
-                    // 普通录入没有这条特例，仍回滚到之前可用的组合。
-                    if (unavailableOnReset != null)
-                    {
-                        unavailableOnReset.Add($"{HotkeyCatalog.Title(action)}（{candidate}）");
-                        continue;
-                    }
                     error = Loc.T("Hotkey.WindowsFailed", candidate, HotkeyCatalog.Title(action));
                     break;
                 }

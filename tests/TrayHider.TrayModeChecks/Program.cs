@@ -23,6 +23,8 @@ using TrayHider.ViewModels;
 // 运行：dotnet run -c Release --project tests/TrayHider.TrayModeChecks
 //      加 --no-icon 只跑 B/D 这类不建图标的检查。
 //      加 --window-chrome 只检查初次显示和恢复时的窗口合成，需要交互式桌面。
+//      加 --main-window 用内存数据检查主窗口的逐项操作、双击和批量管理。
+//      加 --settings-window 用内存配置和模拟注册器检查快捷键设置。
 
 internal static class Program
 {
@@ -41,6 +43,18 @@ internal static class Program
         if (args.Contains("--window-chrome"))
         {
             WindowChromeChecks.Run();
+            return;
+        }
+
+        if (args.Contains("--main-window"))
+        {
+            Environment.ExitCode = new MainWindowChecks().Run();
+            return;
+        }
+
+        if (args.Contains("--settings-window"))
+        {
+            Environment.ExitCode = new SettingsWindowChecks().Run();
             return;
         }
 

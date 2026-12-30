@@ -1,0 +1,21 @@
+{
+  "UpdateStatus.Idle": "Check for a newer version.",
+  "UpdateStatus.Unsupported": "Updates require a release build named TrayHider.exe with an update key.",
+  "UpdateStatus.Checking": "Checking for updates…",
+  "UpdateStatus.Current": "You’re up to date.",
+  "UpdateStatus.Available": "An update is available.",
+  "UpdateStatus.Skipped": "Version skipped. Check manually to see it again.",
+  "UpdateStatus.Later": "Reminder dismissed. Download whenever you’re ready.",
+  "UpdateStatus.ReadyLater": "The update is ready until you exit the app.",
+  "UpdateStatus.Downloading": "Downloading and verifying…",
+  "UpdateStatus.Ready": "Download verified. Restart to apply.",
+  "UpdateStatus.Preparing": "Preparing to restart…",
+  "UpdateStatus.Cancelled": "Download cancelled.",
+  "UpdateStatus.Busy": "Wait for the current operation to finish, then retry.",
+  "UpdateStatus.Access": "Move the app to a writable folder and try again.",
+  "UpdateStatus.CheckFailed": "Couldn’t check for updates. Check your connection or try again later.",
+  "UpdateStatus.DownloadFailed": "Download failed. Check your connection and disk space.",
+  "UpdateStatus.Untrusted": "Verification failed. Update stopped.",
+  "UpdateStatus.InstallFailed": "Couldn’t prepare the update. Check disk space and permissions.",
+  "UpdateStatus.Rollback": "The update failed. The previous version has been restored."
+}

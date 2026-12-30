@@ -31,8 +31,11 @@ public sealed class WindowItem : INotifyPropertyChanged
             if (_title == value) return;
             _title = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(DisplayName));
         }
     }
+
+    public string DisplayName => Title;
 
     /// <summary>所属进程名（不含扩展名）。</summary>
     public string ProcessName
@@ -93,6 +96,7 @@ public sealed class WindowItem : INotifyPropertyChanged
             _isHidden = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(StateText));
+            OnPropertyChanged(nameof(ActionText));
         }
     }
 
@@ -112,6 +116,8 @@ public sealed class WindowItem : INotifyPropertyChanged
     /// <summary>状态徽标文案。</summary>
     public string StateText => IsHidden ? CoreText.T("Core.State.Hidden") : CoreText.T("Core.State.Visible");
 
+    public string ActionText => CoreText.T(IsHidden ? "Common.Restore" : "Common.Hide");
+
     /// <summary>次级文案：进程名 · 运行中/未运行。</summary>
     public string SubTitle
     {
@@ -127,6 +133,7 @@ public sealed class WindowItem : INotifyPropertyChanged
     internal void RaiseLocalizedChanged()
     {
         OnPropertyChanged(nameof(StateText));
+        OnPropertyChanged(nameof(ActionText));
         OnPropertyChanged(nameof(SubTitle));
     }
 

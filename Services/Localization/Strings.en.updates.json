@@ -1,0 +1,16 @@
+{
+  "Updates.Title": "Software updates",
+  "Updates.Current": "Current version",
+  "Updates.Check": "Check for updates",
+  "Updates.Available": "New version available",
+  "Updates.ReleaseNotes": "What’s new in",
+  "Updates.Download": "Download update",
+  "Updates.Install": "Restart and update",
+  "Updates.Skip": "Skip this version",
+  "Updates.Later": "Later",
+  "Updates.HiddenWindows": "Restore or close all windows hidden in the tray before selecting Restart and update.",
+  "Updates.AutoCheck": "Check for updates automatically",
+  "Updates.AutoCheckHint": "A blue dot next to Settings signals an update. Downloads and installs need your confirmation.",
+  "Updates.Prerelease": "Include preview releases",
+  "Updates.PrereleaseHint": "Also check for early versions that may be less stable."
+}

@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using TrayHider.Interop;
 using TrayHider.Services;
+using TrayHider.Services.Updates;
 using TrayHider.ViewModels;
 using Application = System.Windows.Application;
 using MessageBox = System.Windows.MessageBox;
@@ -84,9 +85,16 @@ public partial class App : Application
 
     /// <summary>窗口隐藏功能的视图模型（设置界面绑定窗口相关开关时使用）。</summary>
     public WindowListViewModel? WindowViewModel => _windowViewModel;
+    internal UpdateViewModel? Updates { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (UpdateHandoff.HandleStartup(e.Args, out var restarted, out var rolledBack, out int exitCode))
+        {
+            Shutdown(exitCode);
+            return;
+        }
+
         // ---- 不常驻模式（计划任务 / 开机自启调用）：只应用一次隐藏状态就退出 ----
         // 不建主窗口、不建托盘图标、不注册快捷键、不抢单实例互斥体，几百毫秒内结束。
         if (e.Args.Any(a => string.Equals(a, RunOnceService.ApplyOnceArg, StringComparison.OrdinalIgnoreCase)))
@@ -170,12 +178,25 @@ public partial class App : Application
 
         // 窗口隐藏功能：与托盘图标左右互不影响，但可选联动（隐藏窗口时顺带隐藏该程序的托盘图标）
         _windowViewModel = new WindowListViewModel(_config, _viewModel);
+        Updates = new UpdateViewModel(_config, () => _windowViewModel.HiddenWindowCount != 0, InstallUpdateAsync);
+        _windowViewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(WindowListViewModel.HiddenWindowCount)) Updates.HiddenWindowsChanged();
+        };
 
         _mainWindow = new MainWindow(_viewModel, _windowViewModel);
+        if (restarted)
+            _mainWindow.ContentRendered += ConfirmFirstFrame;
+
+        void ConfirmFirstFrame(object? sender, EventArgs args)
+        {
+            _mainWindow.ContentRendered -= ConfirmFirstFrame;
+            _ = UpdateHandoff.ConfirmStartupAsync(e.Args);
+        }
 
         // 用隐藏窗口承载全局快捷键消息
         _mainWindow.SourceInitialized += MainWindow_SourceInitialized;
-        if (_config.StartMinimizedToTray || e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
+        if (!restarted && (_config.StartMinimizedToTray || e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase)))
             new WindowInteropHelper(_mainWindow).EnsureHandle();
         else
             _mainWindow.Show();
@@ -206,6 +227,17 @@ public partial class App : Application
         _idleTrimTimer.Start();
 
         WatchSystemTheme();
+        _ = Updates.StartAsync(rolledBack);
+    }
+
+    private async Task<bool> InstallUpdateAsync(string directory, UpdateOffer offer)
+    {
+        if (_shuttingDown || _windowViewModel == null || _windowViewModel.HiddenWindowCount != 0) return false;
+        if (!await UpdateHandoff.BeginAsync(directory, offer, () =>
+            !_shuttingDown && _viewModel is { CanExitForUpdate: true } && _config.TrySave() &&
+            _windowViewModel.TryBeginUpdateExit(), _windowViewModel.CancelUpdateExit)) return false;
+        ShutdownApp();
+        return true;
     }
 
     /// <summary>
@@ -550,10 +582,10 @@ public partial class App : Application
             _viewModel?.SetStatus(Loc.T("App.Status.HotkeyFailed", string.Join("、", failed)));
     }
 
-    private bool TryApplyHotkeys(Dictionary<string, HotkeyBinding> changes, out string error, List<string>? unavailableOnReset = null)
+    private bool TryApplyHotkeys(Dictionary<string, HotkeyBinding> changes, out string error)
     {
         error = Loc.T("App.Error.HotkeyNotReady");
-        if (_hotkeys == null || !_hotkeys.TryApply(_config, changes, out error, unavailableOnReset)) return false;
+        if (_hotkeys == null || !_hotkeys.TryApply(_config, changes, out error)) return false;
         _config.Save();
         _viewModel?.NotifyHotkeyChanged();
         _windowViewModel?.NotifyHotkeyChanged();
@@ -564,15 +596,6 @@ public partial class App : Application
         => TryApplyHotkeys(new() { [action] = new() { Modifiers = modifiers, VirtualKey = virtualKey } }, out error);
 
     public bool TryClearHotkey(string action) => TryApplyHotkeys(new() { [action] = new() }, out _);
-
-    public bool TryResetHotkeys(out string message)
-    {
-        var unavailable = new List<string>();
-        if (!TryApplyHotkeys(HotkeyBinding.CreateDefaults(), out message, unavailable)) return false;
-        if (unavailable.Count != 0)
-            message = Loc.T("App.Hotkey.UnavailableDefaults", string.Join("、", unavailable));
-        return true;
-    }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -857,6 +880,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        Updates?.Dispose();
         StopActivateListener();
 
         try

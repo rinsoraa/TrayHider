@@ -1,8 +1,9 @@
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using MouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
 using TrayHider.Services;
 using TrayHider.ViewModels;
 using Key = System.Windows.Input.Key;
@@ -18,21 +19,31 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
 {
     private readonly MainViewModel _viewModel;
     private readonly MainWindow _owner;
-    private readonly AppConfig _config;
-    private readonly ObservableCollection<HotkeyRowViewModel> _hotkeyRows = new();
+    private AppConfig Config { get; }
     private HotkeyRowViewModel? _recordingRow;
 
     public SettingsWindow(MainViewModel viewModel, MainWindow owner)
     {
-        InitializeComponent();
         _viewModel = viewModel;
         _owner = owner;
 
         var app = (App)System.Windows.Application.Current;
-        _config = app.Config;
+        Config = app.Config;
+        InitializeComponent();
+        MaxHeight = SystemParameters.WorkArea.Height;
 
+        WindowOptionsCard.DataContext = app.WindowViewModel;
+        UpdatesSection.DataContext = app.Updates;
+        if (app.Updates is null) UpdatesSection.Visibility = Visibility.Collapsed;
         DataContext = viewModel;
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
+        Deactivated += (_, _) => StopRecording();
+        HotkeysTab.Unchecked += (_, _) =>
+        {
+            StopRecording();
+            HotkeyError.Text = string.Empty;
+        };
+        PreviewMouseDown += (_, _) => StopRecording();
 
         // 语言必须先按配置生效，快捷键行的标题/说明才不会是"构造那一刻"的旧语言；
         // 订阅放在建行之前，保证之后每次切换都能整体重建。
@@ -43,16 +54,36 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
         BuildHotkeyRows();
         RebuildLanguageOptions();
 
-        Loaded += (_, _) =>
-        {
-            WindowChrome.Apply(this);
-
-            // 窗口隐藏相关开关由 WindowListViewModel 持有，这里给该卡片单独换数据源
-            WindowOptionsCard.DataContext = app.WindowViewModel;
-        };
+        Loaded += (_, _) => WindowChrome.Apply(this);
     }
 
-    public string ConfigPathText => AppConfig.ConfigPath;
+    // 更新任务由应用持有，关闭设置页无需取消正在进行的下载。
+    private UpdateViewModel? Updates => UpdatesSection.DataContext as UpdateViewModel;
+
+    internal void ShowUpdates()
+    {
+        AdvancedTab.IsChecked = true;
+        AdvancedPage.ScrollToTop();
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        if (Updates is { } updates) await updates.CheckAsync();
+    }
+
+    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (Updates is { } updates) await updates.DownloadAsync();
+    }
+
+    private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (Updates is { } updates) await updates.InstallAsync();
+    }
+
+    private void CancelUpdate_Click(object sender, RoutedEventArgs e) => Updates?.Cancel();
+    private void SkipUpdate_Click(object sender, RoutedEventArgs e) => Updates?.Skip();
+    private void LaterUpdate_Click(object sender, RoutedEventArgs e) => Updates?.Later();
 
     /// <summary>页脚保留测试版后缀，省略构建时附加的提交哈希。</summary>
     public string FooterText
@@ -122,43 +153,35 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
 
     // ---------------------------------------------------------------- 快捷键
 
-    /// <summary>设置界面只读配置快照：清空/重置后产品侧可能重建对象，统一从这里取最新的。</summary>
-    private AppConfig Config => ((App)System.Windows.Application.Current).Config;
-
     private void BuildHotkeyRows()
     {
-        _hotkeyRows.Clear();
-        foreach (var action in HotkeyActions.All)
-        {
-            _hotkeyRows.Add(new HotkeyRowViewModel(action, Config.GetHotkey(action).ToString()));
-        }
-        HotkeyList.ItemsSource = _hotkeyRows;
-    }
-
-    /// <summary>按配置里的最新值刷新所有行（清空、重置之后调用）。</summary>
-    private void RefreshHotkeyRows()
-    {
-        foreach (var row in _hotkeyRows)
-        {
-            row.UpdateText(Config.GetHotkey(row.Action).ToString());
-        }
+        StopRecording();
+        HotkeyError.Text = string.Empty;
+        HotkeyList.ItemsSource = HotkeyActions.All
+            .Select(action => new HotkeyRowViewModel(action, Config.GetHotkey(action))).ToArray();
     }
 
     private void HotkeyRow_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { DataContext: HotkeyRowViewModel row }) return;
-
-        foreach (var item in _hotkeyRows) item.IsRecording = false;
-        row.IsRecording = true;
+        StopRecording();
+        HotkeyError.Text = string.Empty;
         _recordingRow = row;
+        row.IsRecording = true;
     }
 
     private void SettingsWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_recordingRow == null) return;
-        e.Handled = true;
-
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var modifiers = CurrentModifiers();
+        if (key == Key.Tab && modifiers is 0 or HotkeyCapture.ModShift)
+        {
+            StopRecording();
+            return; // 允许用 Tab 移动焦点
+        }
+
+        e.Handled = true;
 
         if (key == Key.Escape)
         {
@@ -166,13 +189,10 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
             return;
         }
 
-        var modifiers = CurrentModifiers();
-
-        // Delete / Backspace 只有"没有任何修饰键、也没勾附加 Win"时才当清空；
-        // Ctrl+Delete、Alt+Backspace 这类是合法组合，要照常录进去。
+        // 带修饰键的 Delete / Backspace 仍可作为快捷键。
         if (key is Key.Delete or Key.Back && modifiers == 0)
         {
-            ClearHotkey(_recordingRow, showError: true);
+            ClearHotkey(_recordingRow);
             return;
         }
 
@@ -185,8 +205,7 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
         TryApplyCandidate(_recordingRow, modifiers, KeyInterop.VirtualKeyFromKey(key));
     }
 
-    /// <summary>当前生效的修饰键：键盘实时状态 + 「附加 Win」显式勾选。</summary>
-    private int CurrentModifiers()
+    private static int CurrentModifiers()
     {
         var modifiers = 0;
         var live = Keyboard.Modifiers;
@@ -199,8 +218,6 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
         // 因此再查一次物理键状态（GetKeyState）。
         if (HotkeyCapture.IsWinKeyDown()) modifiers |= HotkeyCapture.ModWin;
 
-        // 显式勾选是录入 Win 组合的可靠入口（系统会吃掉 Win 组合，主键都可能收不到）
-        if (WinModifierToggle?.IsChecked == true) modifiers |= HotkeyCapture.ModWin;
         return modifiers;
     }
 
@@ -212,99 +229,55 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
     private bool TryApplyCandidate(HotkeyRowViewModel row, int modifiers, int virtualKey)
     {
         var problem = HotkeyCapture.Problem(modifiers, virtualKey);
-        if (problem != null)
+        if (problem == null)
         {
-            MessageBox.Show(this, problem, AppTitleText(), MessageBoxButton.OK, MessageBoxImage.Warning);
-            StopRecording();
-            return true;
+            var app = (App)System.Windows.Application.Current;
+            if (app.TryUpdateHotkey(row.Action, modifiers, virtualKey, out var error))
+                row.UpdateBinding(Config.GetHotkey(row.Action));
+            else
+                problem = error;
         }
 
-        var app = (App)System.Windows.Application.Current;
-        if (app.TryUpdateHotkey(row.Action, modifiers, virtualKey, out var error))
-        {
-            row.UpdateText(Config.GetHotkey(row.Action).ToString());
-            StopRecording();
-            return true;
-        }
-
-        MessageBox.Show(this,
-            error,
-            AppTitleText(), MessageBoxButton.OK, MessageBoxImage.Warning);
         StopRecording();
+        HotkeyError.Text = problem ?? string.Empty;
+        if (problem != null) HotkeyError.BringIntoView();
         return true;
     }
 
-    /// <summary>
-    /// 供 <see cref="App"/> 的窗口过程调用：正在录入时，把这次 WM_HOTKEY 当成"用户按下的组合"，
-    /// 走与键盘录入完全相同的候选逻辑，避免它去执行隐藏 / 恢复等动作。
-    /// </summary>
-    /// <returns>false 表示当前没在录入（或窗口不在前台），调用方按原有逻辑处理该快捷键。</returns>
+    // 录入时，已被本软件注册的组合会以 WM_HOTKEY 到达，不能再执行原动作。
     internal bool TryCaptureRegisteredHotkey(int modifiers, int virtualKey)
-    {
-        var row = _recordingRow;
-        if (row == null || !IsActive) return false;
+        => IsActive && _recordingRow is { } row && TryApplyCandidate(row, modifiers, virtualKey);
 
-        // 走 WM_HOTKEY 时 Win 修饰位是可靠的；顺手把显式勾选也算上，避免两条入口行为不一致
-        if (WinModifierToggle?.IsChecked == true) modifiers |= HotkeyCapture.ModWin;
-        return TryApplyCandidate(row, modifiers, virtualKey);
+    // 在按钮模板内单独处理右侧清除区域，按下和释放都在此区域才清除。
+    private void ClearArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        ((Border)sender).CaptureMouse();
     }
 
-    private void HotkeyClear_Click(object sender, RoutedEventArgs e)
+    private void ClearArea_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: HotkeyRowViewModel row }) return;
-        ClearHotkey(row, showError: true);
+        var area = (Border)sender;
+        if (!area.IsMouseCaptured) return;
+
+        e.Handled = true;
+        var inside = new Rect(area.RenderSize).Contains(e.GetPosition(area));
+        area.ReleaseMouseCapture();
+        if (inside && area.DataContext is HotkeyRowViewModel { HasHotkey: true } row)
+            ClearHotkey(row);
     }
 
-    /// <summary>清空某一行的快捷键（0/0 哨兵由产品侧落盘，重启不会被默认值补回）。</summary>
-    private void ClearHotkey(HotkeyRowViewModel row, bool showError)
+    private void ClearHotkey(HotkeyRowViewModel row)
     {
+        StopRecording();
+        HotkeyError.Text = string.Empty;
+        if (!row.HasHotkey) return;
+
         var app = (App)System.Windows.Application.Current;
         if (app.TryClearHotkey(row.Action))
-        {
-            row.UpdateText(Config.GetHotkey(row.Action).ToString());
-            StopRecording();
-            return;
-        }
-
-        if (showError)
-        {
-            MessageBox.Show(this,
-                Loc.T("Hotkey.Clear.Failed"),
-                AppTitleText(), MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-
-        StopRecording();
-    }
-
-    /// <summary>仅重置快捷键：隐藏记录、开关等其它设置保持不变；失败时产品侧会说明哪些动作冲突。</summary>
-    private void ResetHotkeys_Click(object sender, RoutedEventArgs e)
-    {
-        var app = (App)System.Windows.Application.Current;
-        StopRecording();   // 成功或失败都不要留一行卡在"请按下新快捷键…"状态
-
-        if (app.TryResetHotkeys(out var message))
-        {
-            RefreshHotkeyRows();
-
-            // 5 组默认值都已保存；若其中某些组合注册不上（被系统保留或被别的程序占用），
-            // 产品侧会用 message 说明是哪几项，这里用警告图标如实转述。
-            if (!string.IsNullOrWhiteSpace(message))
-            {
-                MessageBox.Show(this,
-                    Loc.T("Hotkey.Reset.Note", message),
-                    AppTitleText(), MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            MessageBox.Show(this,
-                Loc.T("Hotkey.Reset.Success"),
-                AppTitleText(), MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        MessageBox.Show(this,
-            string.IsNullOrWhiteSpace(message) ? Loc.T("Hotkey.Reset.Failed") : message,
-            AppTitleText(), MessageBoxButton.OK, MessageBoxImage.Warning);
+            row.UpdateBinding(Config.GetHotkey(row.Action));
+        else
+            HotkeyError.Text = Loc.T("Hotkey.Clear.Failed");
     }
 
     private void StopRecording()
@@ -433,7 +406,7 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
                 if (answer != MessageBoxResult.Yes)
                 {
                     OnPropertyChanged();
-            OnPropertyChanged(nameof(PollingRowVisibility));
+                    OnPropertyChanged(nameof(PollingRowVisibility));
                     return;
                 }
 
@@ -533,6 +506,7 @@ public partial class SettingsWindow : Window, System.ComponentModel.INotifyPrope
         RebuildLanguageOptions();
         BuildHotkeyRows();
         OnPropertyChanged(nameof(ElevationHint));
+        OnPropertyChanged(nameof(FooterText));
     }
 
     private void OpenConfigDir_Click(object sender, RoutedEventArgs e)

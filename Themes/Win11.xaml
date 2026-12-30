@@ -7,6 +7,9 @@
          ============================================================ -->
 
     <SolidColorBrush x:Key="App.Background" Color="#F3F3F3" />
+    <SolidColorBrush x:Key="App.ListBackground" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="App.ListHover" Color="#F3F6FA" />
+    <SolidColorBrush x:Key="App.ListSelected" Color="#E6F1FC" />
     <SolidColorBrush x:Key="App.CardBackground" Color="#B8FFFFFF" />
     <SolidColorBrush x:Key="App.CardBackgroundHover" Color="#D8FFFFFF" />
     <SolidColorBrush x:Key="App.TextPrimary" Color="#1A1A1A" />
@@ -32,6 +35,32 @@
     <CornerRadius x:Key="App.Corner.Medium">8</CornerRadius>
     <CornerRadius x:Key="App.Corner.Large">12</CornerRadius>
 
+    <Style x:Key="SectionTab" TargetType="RadioButton">
+        <Setter Property="FontSize" Value="18" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource App.TextSecondary}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Grid Background="Transparent">
+                        <ContentPresenter Margin="2,8,2,12" VerticalAlignment="Center" />
+                        <Border x:Name="Underline" VerticalAlignment="Bottom" Height="3" CornerRadius="1.5" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource App.Accent}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
+                            <Setter TargetName="Underline" Property="Background" Value="{DynamicResource App.Accent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ============================================================ 窗口标题栏按钮 -->
 
     <Style x:Key="CaptionButtonBase" TargetType="Button">
@@ -43,28 +72,28 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Root"
-                            Background="{TemplateBinding Background}"
+                    <Border Background="{TemplateBinding Background}"
                             CornerRadius="4">
                         <ContentPresenter HorizontalAlignment="Center"
                                           VerticalAlignment="Center" />
                     </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource App.ControlFillHover}" />
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource App.ControlFillPressed}" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource App.ControlFillHover}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="Background" Value="{DynamicResource App.ControlFillPressed}" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="CaptionCloseButton" TargetType="Button" BasedOn="{StaticResource CaptionButtonBase}">
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="#C42B1C" />
                 <Setter Property="Foreground" Value="White" />
             </Trigger>
         </Style.Triggers>

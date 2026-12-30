@@ -130,6 +130,17 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>当前被隐藏到托盘的窗口数。</summary>
     public int HiddenWindowCount => _hider.Count;
 
+    // UI 线程上的最后一道检查。移交后，快捷键和菜单也不能再托管新窗口。
+    private bool _leavingForUpdate;
+    internal bool TryBeginUpdateExit()
+    {
+        if (_disposed || _leavingForUpdate || _hider.Count != 0 || _trayIconsHiddenForProcesses.Count != 0)
+            return false;
+        return _leavingForUpdate = true;
+    }
+
+    internal void CancelUpdateExit() => _leavingForUpdate = false;
+
     /// <summary>列表是否非空（用于空状态提示）。</summary>
     public bool HasWindows => Windows.Count > 0;
 
@@ -162,20 +173,11 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    /// <summary>窗口分区底部提示：当前窗口相关快捷键。</summary>
-    public string HotkeyHintText
-    {
-        get
-        {
-            var toggle = _config.GetHotkey(HotkeyActions.ToggleHideWindow);
-            var hideAll = _config.GetHotkey(HotkeyActions.HideAllWindows);
-            var restoreAll = _config.GetHotkey(HotkeyActions.RestoreAllWindows);
-            return Loc.T("Core.Window.HotkeyHint", toggle, hideAll, restoreAll);
-        }
-    }
+    public FooterHotkeys Shortcuts => new(_config, HotkeyActions.ToggleHideWindow,
+        HotkeyActions.HideAllWindows, HotkeyActions.RestoreAllWindows);
 
     /// <summary>快捷键被修改后刷新底部提示。</summary>
-    public void NotifyHotkeyChanged() => OnPropertyChanged(nameof(HotkeyHintText));
+    public void NotifyHotkeyChanged() => OnPropertyChanged(nameof(Shortcuts));
 
     /// <summary>快捷键打到本软件自己的窗口上时，请求把主窗口收到托盘。</summary>
     public event EventHandler? HideSelfRequested;
@@ -201,7 +203,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
     {
         if (_disposed) return;
         SetWindowVisible(visible);
-        OnPropertyChanged(nameof(HotkeyHintText));
+        OnPropertyChanged(nameof(Shortcuts));
     }
 
     /// <summary>暂停刷新。</summary>
@@ -482,6 +484,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
         var success = 0;
         foreach (var item in targets)
         {
+            item.IsSelected = false;
             if (RestoreWindowItem(item)) success++;
         }
 
@@ -533,24 +536,19 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
         SetStatus(() => Loc.T("Core.Window.Restore.Selected", restored));
     }
 
-    /// <summary>切换单个窗口的隐藏状态（列表行双击）。</summary>
+    /// <summary>行尾按钮和双击共用的单个窗口操作。</summary>
     public void ToggleItem(WindowItem item)
     {
-        if (item.IsHidden)
-        {
-            RestoreWindowItem(item);
-        }
-        else
-        {
-            HideWindows(new[] { item });
-        }
-
+        var changed = item.IsHidden
+            ? RestoreWindowItem(item)
+            : HideWindows(new[] { item }, clearSelection: false) == 1;
         UpdateCounters();
         ApplyOrder();
+        if (changed) SetStatus(() => Loc.T("Core.Window.Summary", Windows.Count, _hider.Count));
     }
 
     /// <summary>
-    /// 快捷键入口（Ctrl+Win+H）：隐藏 / 恢复当前前台窗口。
+    /// 快捷键入口：隐藏 / 恢复当前前台窗口。
     ///
     /// issue 原文要求"通过快捷键再次显示"，所以同一个键必须有"再按一次 = 恢复"的可预期行为：
     ///   1) 前台是本软件自己的窗口 → 把主窗口收到托盘，而不是把"自己"藏进自己的托盘；
@@ -665,7 +663,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
     /// 批量隐藏窗口。托盘图标联动统一放到最后按进程去重执行：
     /// 托盘图标分区每处理一个进程都要对齐一次托盘列表，逐个窗口调用会明显变慢。
     /// </summary>
-    private int HideWindows(IReadOnlyList<WindowItem> targets)
+    private int HideWindows(IReadOnlyList<WindowItem> targets, bool clearSelection = true)
     {
         var success = 0;
         var processNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -674,6 +672,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
         {
             if (!HideWindowItem(item)) continue;
 
+            if (clearSelection) item.IsSelected = false;
             success++;
             if (!string.IsNullOrEmpty(item.ProcessName)) processNames.Add(item.ProcessName);
         }
@@ -694,6 +693,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>隐藏单个窗口：记录状态 → SW_HIDE → 建该窗口专属的托盘图标。</summary>
     private bool HideWindowItem(WindowItem item)
     {
+        if (_leavingForUpdate || _disposed) return false;
         if (item.IsHidden) return true;
 
         if (!WindowController.IsWindowAlive(item.Hwnd))
@@ -711,7 +711,6 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
         }
 
         item.IsHidden = true;
-        item.IsSelected = false;
         return true;
     }
 
@@ -724,7 +723,6 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
         var restored = _hider.Restore(item.Hwnd);
 
         item.IsHidden = false;
-        item.IsSelected = false;
         item.IsRunning = WindowController.IsWindowAlive(item.Hwnd);
         RestoreTrayIconsIfIdle(processName);
 
@@ -904,7 +902,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
 
         OnPropertyChanged(nameof(EmptyHint));
         OnPropertyChanged(nameof(SelectionSummary));
-        OnPropertyChanged(nameof(HotkeyHintText));
+        OnPropertyChanged(nameof(Shortcuts));
 
         foreach (var item in Windows)
         {
@@ -920,7 +918,7 @@ public sealed class WindowListViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     public void RestoreAllOnExit()
     {
-        if (!_config.RestoreWindowsOnExit) return;
+        if (_leavingForUpdate || !_config.RestoreWindowsOnExit) return;
         if (_hider.Count == 0 && _trayIconsHiddenForProcesses.Count == 0) return;
 
         try

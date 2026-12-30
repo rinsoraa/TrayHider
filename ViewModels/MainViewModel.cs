@@ -11,6 +11,34 @@ using Application = System.Windows.Application;
 
 namespace TrayHider.ViewModels;
 
+/// <summary>两个分区的底栏只列出已设置的快捷键。完整动作名称保留在悬浮提示中。</summary>
+public sealed class FooterHotkeys
+{
+    public sealed record Shortcut(string Label, string Keys);
+
+    public IReadOnlyList<Shortcut> Items { get; }
+    public string Summary { get; }
+    public string? Details { get; }
+
+    internal FooterHotkeys(AppConfig config, params string[] actions)
+    {
+        var items = new List<Shortcut>(actions.Length);
+        var details = new List<string>(actions.Length);
+        foreach (var action in actions)
+        {
+            var binding = config.GetHotkey(action);
+            if (!binding.IsValid) continue;
+
+            var keys = binding.ToString().Replace(" + ", "+");
+            items.Add(new Shortcut(Loc.T("Core.Hotkey." + action), keys));
+            details.Add($"{HotkeyCatalog.Title(action)}    {keys}");
+        }
+        Items = items;
+        Summary = Loc.T("Core.Hotkey.Summary", items.Count);
+        Details = items.Count == 0 ? null : string.Join(Environment.NewLine, details);
+    }
+}
+
 /// <summary>
 /// 主视图模型。
 ///
@@ -108,6 +136,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _isScanning;
     private bool _isToggling;
     private bool _isRestoring;
+    internal bool CanExitForUpdate => !_disposed && !_isRestoring && !_isToggling;
     private bool _isMainWindowVisible;
     private TrayAreaWatcher? _trayAreaWatcher;
     private bool _started;
@@ -119,6 +148,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _disposed;
     private string _statusText = string.Empty;
     private int _selectedCount;
+    private bool _updatingSelection;
 
     /// <summary>
     /// 生成"上一句状态栏文案"的工厂。状态栏是**操作结果**（隐藏了几个、跳过几个…），
@@ -307,22 +337,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    /// <summary>"唤出主窗口"的全局快捷键文本（多动作快捷键表里的 ShowMain）。</summary>
-    public string HotkeyText
-    {
-        get
-        {
-            var binding = _config.GetHotkey(HotkeyActions.ShowMain);
-            return binding.IsValid ? binding.ToString() : Loc.T("Core.Hotkey.Unset");
-        }
-    }
+    public FooterHotkeys Shortcuts => new(_config, HotkeyActions.ShowMain, HotkeyActions.ToggleTrayIcons);
 
     public string ConfigPathText => AppConfig.ConfigPath;
 
     /// <summary>保存自定义快捷键后刷新界面显示。</summary>
     public void NotifyHotkeyChanged()
     {
-        OnPropertyChanged(nameof(HotkeyText));
+        OnPropertyChanged(nameof(Shortcuts));
         OnPropertyChanged(nameof(SelfIconHint));
     }
 
@@ -1444,7 +1466,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             Persist();
             UpdateCounters();
             ApplyPendingSort();
-            StatusText = BuildRestoreStatusText(outcome);
+            SetStatus(() => BuildRestoreStatusText(outcome));
         }
         finally
         {
@@ -1487,7 +1509,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 Persist();
                 UpdateCounters();
                 ApplyPendingSort();
-                StatusText = BuildRestoreStatusText(outcome);
+                SetStatus(() => BuildRestoreStatusText(outcome));
                 return outcome.Restored;
             }
             finally
@@ -1532,7 +1554,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         return removed;
     }
 
-    /// <summary>切换单个图标的隐藏状态（双击）。</summary>
+    /// <summary>行尾按钮和双击共用的单个图标操作。</summary>
     public void ToggleItem(TrayIconItem item) => RunOnUiThread(() => ToggleItemCore(item));
 
     private void ToggleItemCore(TrayIconItem item)
@@ -1547,7 +1569,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 Persist();
                 UpdateCounters();
                 ApplyPendingSort();
-                StatusText = BuildRestoreStatusText(outcome);
+                SetStatus(() => BuildRestoreStatusText(outcome));
             }
             finally
             {
@@ -1572,6 +1594,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Persist();
         UpdateCounters();
         ApplyPendingSort();
+        if (result == HideResult.Hidden)
+            SetStatus(() => Loc.T("Core.Status.ScanSummary", Icons.Count, HiddenCount));
     }
 
     /// <summary>
@@ -2083,29 +2107,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     // ---------------------------------------------------------------- 选择辅助
 
-    public void SelectAll() => RunOnUiThread(SelectAllCore);
+    public void SelectAll() => SetSelection(true);
+    public void InvertSelection() => SetSelection(null);
+    public void ClearSelection() => SetSelection(false);
 
-    private void SelectAllCore()
+    // 勾选变更仍逐行通知绑定，数量只在整批完成后统计一次。
+    private void SetSelection(bool? selected) => RunOnUiThread(() =>
     {
-        foreach (var item in Icons) item.IsSelected = true;
-        UpdateCounters();
-    }
-
-    public void InvertSelection() => RunOnUiThread(InvertSelectionCore);
-
-    private void InvertSelectionCore()
-    {
-        foreach (var item in Icons) item.IsSelected = !item.IsSelected;
-        UpdateCounters();
-    }
-
-    public void ClearSelection() => RunOnUiThread(ClearSelectionCore);
-
-    private void ClearSelectionCore()
-    {
-        foreach (var item in Icons) item.IsSelected = false;
-        UpdateCounters();
-    }
+        _updatingSelection = true;
+        try
+        {
+            foreach (var item in Icons) item.IsSelected = selected ?? !item.IsSelected;
+        }
+        finally
+        {
+            _updatingSelection = false;
+            UpdateCountersCore();
+        }
+    });
 
     // ---------------------------------------------------------------- 文案（本地化）
 
@@ -2132,7 +2151,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(EmptyHint));
         OnPropertyChanged(nameof(SelectionSummary));
         OnPropertyChanged(nameof(SelfIconHint));
-        OnPropertyChanged(nameof(HotkeyText));
+        OnPropertyChanged(nameof(Shortcuts));
 
         foreach (var item in Icons)
         {
@@ -2150,7 +2169,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     /// </summary>
     private void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(TrayIconItem.IsSelected)) return;
+        if (_updatingSelection || e.PropertyName != nameof(TrayIconItem.IsSelected)) return;
         SelectedCount = Icons.Count(i => i.IsSelected);
     }
 

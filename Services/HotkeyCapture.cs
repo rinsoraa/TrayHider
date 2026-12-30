@@ -4,9 +4,7 @@ namespace TrayHider.Services;
 
 /// <summary>
 /// 快捷键录入的纯逻辑规则（不依赖 WPF 控件，便于单独测试）。
-/// 背景：WPF 的 <c>Keyboard.Modifiers</c> 拿不到 Win 键 —— 系统会先把 Win 组合消费掉，
-/// 主窗口的 PreviewKeyDown 根本收不到；因此界面提供显式「附加 Win」勾选，
-/// 同时把"已被本软件占用、因而收得到 WM_HOTKEY"的组合路由进录入（见 SettingsWindow.TryCaptureRegisteredHotkey）。
+/// 已注册的组合由 WM_HOTKEY 路由到设置窗口，其他组合由键盘事件录入。
 /// </summary>
 public static class HotkeyCapture
 {
@@ -68,7 +66,7 @@ public static class HotkeyCapture
         }
         catch
         {
-            // 取不到就当没按（录入仍可通过「附加 Win」勾选完成）
+            // 取不到物理按键时仍使用 WPF 报告的修饰键。
             return false;
         }
     }

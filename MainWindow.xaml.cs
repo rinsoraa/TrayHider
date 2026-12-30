@@ -1,11 +1,11 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
-using System.Windows.Threading;
 using TrayHider.Models;
 using TrayHider.Services;
 using TrayHider.ViewModels;
 using Application = System.Windows.Application;
+using Size = System.Windows.Size;
 
 namespace TrayHider;
 
@@ -14,12 +14,13 @@ public partial class MainWindow : Window
     private readonly MainViewModel _trayViewModel;
     private readonly WindowListViewModel _windowViewModel;
 
-    /// <summary>托盘图标分区的单击延时定时器（用于区分单击勾选与双击隐藏/显示）。</summary>
-    private readonly Dictionary<TrayIconItem, DispatcherTimer> _clickTimers = new();
+    public static readonly DependencyProperty IsBatchModeProperty =
+        DependencyProperty.Register(nameof(IsBatchMode), typeof(bool), typeof(MainWindow));
 
-    /// <summary>窗口分区的单击延时定时器（同上）。</summary>
-    private readonly Dictionary<WindowItem, DispatcherTimer> _windowClickTimers = new();
+    public bool IsBatchMode => (bool)GetValue(IsBatchModeProperty);
 
+    private object? _firstClickItem;
+    private bool _wasSelected;
     private SettingsWindow? _settingsWindow;
     private bool _reallyClosing;
     private bool _showingWindowSection;
@@ -31,8 +32,9 @@ public partial class MainWindow : Window
         _trayViewModel = trayViewModel;
         _windowViewModel = windowViewModel;
 
-        DataContext = trayViewModel;
-        WindowPanel.DataContext = windowViewModel;
+        IconList.DataContext = trayViewModel;
+        WindowList.DataContext = windowViewModel;
+        SettingsButton.DataContext = (Application.Current as App)?.Updates;
 
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
@@ -41,11 +43,7 @@ public partial class MainWindow : Window
         // 快捷键打到本软件自己的窗口上时，把主窗口收到托盘
         _windowViewModel.HideSelfRequested += (_, _) => MinimizeToTray();
 
-        // 列表条目被移除时清理残留的单击延时定时器，避免字典无限增长
-        _trayViewModel.Icons.CollectionChanged += (_, _) => PruneClickTimers();
-        _windowViewModel.Windows.CollectionChanged += (_, _) => PruneWindowClickTimers();
-
-        ApplySection(showWindows: false);
+        TraySectionButton.IsChecked = true;
     }
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -55,6 +53,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (!IsVisible) _firstClickItem = null;
         _trayViewModel.SetWindowVisible(IsVisible);
         _windowViewModel.SetWindowVisible(IsVisible);
     }
@@ -108,9 +107,6 @@ public partial class MainWindow : Window
     {
         _reallyClosing = true;
 
-        ClearClickTimers();
-        ClearWindowClickTimers();
-
         // 退出前把被隐藏的窗口恢复回去，绝不把用户的窗口留在隐藏态
         _windowViewModel.RestoreAllOnExit();
         _windowViewModel.Dispose();
@@ -150,222 +146,158 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- 分区切换
 
-    private void TraySection_Click(object sender, RoutedEventArgs e) => ApplySection(showWindows: false);
+    private void TraySection_Checked(object sender, RoutedEventArgs e) => ApplySection(showWindows: false);
 
-    private void WindowSection_Click(object sender, RoutedEventArgs e) => ApplySection(showWindows: true);
+    private void WindowSection_Checked(object sender, RoutedEventArgs e) => ApplySection(showWindows: true);
 
-    /// <summary>
-    /// 用两个按钮拼出分段切换效果：选中项用 AccentButton，未选中项用 StandardButton，
-    /// 同时切换两个分区容器的 Visibility（不引入 TabControl，避免改动主题样式）。
-    /// </summary>
     private void ApplySection(bool showWindows)
     {
+        if (showWindows != _showingWindowSection && IsBatchMode) SetBatchMode(false);
+        _firstClickItem = null;
         _showingWindowSection = showWindows;
-
-        TrayPanel.Visibility = showWindows ? Visibility.Collapsed : Visibility.Visible;
-        WindowPanel.Visibility = showWindows ? Visibility.Visible : Visibility.Collapsed;
-
-        TraySectionButton.Style = (Style)FindResource(showWindows ? "StandardButton" : "AccentButton");
-        WindowSectionButton.Style = (Style)FindResource(showWindows ? "AccentButton" : "StandardButton");
-
-        if (showWindows)
-        {
-            _windowViewModel.Refresh();
-        }
+        DataContext = showWindows ? _windowViewModel : _trayViewModel;
+        IconList.Visibility = showWindows ? Visibility.Collapsed : Visibility.Visible;
+        WindowList.Visibility = showWindows ? Visibility.Visible : Visibility.Collapsed;
+        if (showWindows) _windowViewModel.Refresh();
     }
 
-    // ---------------------------------------------------------------- 托盘图标列表交互
+    // ---------------------------------------------------------------- 批量管理
 
-    private void Row_Click(object sender, MouseButtonEventArgs e)
+    private void Batch_Click(object sender, RoutedEventArgs e) => SetBatchMode(true);
+    private void Done_Click(object sender, RoutedEventArgs e) => SetBatchMode(false);
+
+    private void SetBatchMode(bool enabled)
     {
-        if (sender is not FrameworkElement { DataContext: TrayIconItem item }) return;
+        var moveFocus = enabled ? BatchButton.IsKeyboardFocused : BatchBar.IsKeyboardFocusWithin;
+        _firstClickItem = null;
+        if (!enabled) ClearSelection();
 
-        if (e.ClickCount == 2)
+        SetValue(IsBatchModeProperty, enabled);
+        NormalBar.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+        BatchBar.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        if (moveFocus) (enabled ? SelectAllButton : BatchButton).Focus();
+    }
+
+    protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        if (IsBatchMode && e.Key == Key.Escape)
         {
-            // 双击：取消待处理的单击，直接切换隐藏/显示（不影响勾选）
-            if (_clickTimers.Remove(item, out var pending))
-            {
-                pending.Stop();
-            }
-
-            _trayViewModel.ToggleItem(item);
+            SetBatchMode(false);
+            BatchButton.Focus();
+            e.Handled = true;
             return;
         }
-
-        // 单击：延迟执行，等待判断是否为双击
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            _clickTimers.Remove(item);
-            item.IsSelected = !item.IsSelected;
-        };
-        _clickTimers[item] = timer;
-        timer.Start();
+        base.OnKeyDown(e);
     }
-
-    /// <summary>清理已经不在列表里的条目的延时定时器，防止定时器与字典无限累积。</summary>
-    private void PruneClickTimers()
-    {
-        if (_clickTimers.Count == 0) return;
-
-        foreach (var (item, timer) in _clickTimers.ToList())
-        {
-            if (_trayViewModel.Icons.Contains(item)) continue;
-
-            timer.Stop();
-            _clickTimers.Remove(item);
-        }
-    }
-
-    private void ClearClickTimers()
-    {
-        foreach (var timer in _clickTimers.Values)
-        {
-            timer.Stop();
-        }
-
-        _clickTimers.Clear();
-    }
-
-    // ---------------------------------------------------------------- 窗口列表交互
-
-    private void WindowRow_Click(object sender, MouseButtonEventArgs e)
-    {
-        if (sender is not FrameworkElement { DataContext: WindowItem item }) return;
-
-        if (e.ClickCount == 2)
-        {
-            if (_windowClickTimers.Remove(item, out var pending))
-            {
-                pending.Stop();
-            }
-
-            _windowViewModel.ToggleItem(item);
-            return;
-        }
-
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            _windowClickTimers.Remove(item);
-            item.IsSelected = !item.IsSelected;
-            _trayViewModel.UpdateCounters();
-            _windowViewModel.UpdateCounters();
-        };
-        _windowClickTimers[item] = timer;
-        timer.Start();
-    }
-
-    private void PruneWindowClickTimers()
-    {
-        if (_windowClickTimers.Count == 0) return;
-
-        foreach (var (item, timer) in _windowClickTimers.ToList())
-        {
-            if (_windowViewModel.Windows.Contains(item)) continue;
-
-            timer.Stop();
-            _windowClickTimers.Remove(item);
-        }
-    }
-
-    private void ClearWindowClickTimers()
-    {
-        foreach (var timer in _windowClickTimers.Values)
-        {
-            timer.Stop();
-        }
-
-        _windowClickTimers.Clear();
-    }
-
-    // ---------------------------------------------------------------- 托盘图标工具条动作
 
     private void SelectAll_Click(object sender, RoutedEventArgs e)
     {
-        _trayViewModel.SelectAll();
-        _trayViewModel.StatusText = Loc.T("Main.Status.AllChecked");
+        if (_showingWindowSection) _windowViewModel.SelectAll();
+        else _trayViewModel.SelectAll();
     }
 
     private void Invert_Click(object sender, RoutedEventArgs e)
     {
-        _trayViewModel.InvertSelection();
-        _trayViewModel.StatusText = Loc.T("Main.Status.Inverted");
+        if (_showingWindowSection) _windowViewModel.InvertSelection();
+        else _trayViewModel.InvertSelection();
     }
 
-    private void ClearSelection_Click(object sender, RoutedEventArgs e)
+    private void ClearSelection_Click(object sender, RoutedEventArgs e) => ClearSelection();
+
+    private void ClearSelection()
     {
-        _trayViewModel.ClearSelection();
-        _trayViewModel.StatusText = Loc.T("Main.Status.NoneChecked");
+        if (_showingWindowSection) _windowViewModel.ClearSelection();
+        else _trayViewModel.ClearSelection();
     }
 
     private void HideSelected_Click(object sender, RoutedEventArgs e)
-        => _trayViewModel.ApplySelected();
+    {
+        if (_showingWindowSection) _windowViewModel.ApplySelected();
+        else _trayViewModel.ApplySelected();
+    }
 
     private void ShowSelected_Click(object sender, RoutedEventArgs e)
-        => _trayViewModel.RestoreSelected();
+    {
+        if (_showingWindowSection) _windowViewModel.RestoreSelected();
+        else _trayViewModel.RestoreSelected();
+    }
 
     private void HideAll_Click(object sender, RoutedEventArgs e)
     {
-        var result = System.Windows.MessageBox.Show(this,
-            Loc.T("Main.Confirm.HideAllTray.Text"),
-            Loc.T("Main.Confirm.HideAllTray.Title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+        var message = _showingWindowSection ? "Main.Confirm.HideAllWindows.Text" : "Main.Confirm.HideAllTray.Text";
+        var result = System.Windows.MessageBox.Show(this, Loc.T(message),
+            Loc.T("Main.Confirm.HideAllTray.Title"), MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (result != System.Windows.MessageBoxResult.Yes) return;
 
-        if (result == System.Windows.MessageBoxResult.Yes)
-        {
-            _trayViewModel.HideAll();
-        }
+        if (_showingWindowSection) _windowViewModel.HideAllWindows();
+        else _trayViewModel.HideAll();
     }
 
     private void ShowAll_Click(object sender, RoutedEventArgs e)
-        => _trayViewModel.RestoreAll();
-
-    // ---------------------------------------------------------------- 窗口工具条动作
-
-    private void WindowSelectAll_Click(object sender, RoutedEventArgs e)
     {
-        _windowViewModel.SelectAll();
-        _windowViewModel.StatusText = Loc.T("Main.Status.AllChecked");
+        if (_showingWindowSection) _windowViewModel.RestoreAllWindows();
+        else _trayViewModel.RestoreAll();
     }
 
-    private void WindowInvert_Click(object sender, RoutedEventArgs e)
+    // ---------------------------------------------------------------- 列表交互
+
+    private void RowAction_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        _windowViewModel.InvertSelection();
-        _windowViewModel.StatusText = Loc.T("Main.Status.Inverted");
+        // 第一次操作可能让列表立即重排，避免连击误操作移到原位置的另一行。
+        if (e.ClickCount > 1) e.Handled = true;
     }
 
-    private void WindowClearSelection_Click(object sender, RoutedEventArgs e)
+    private void RowAction_Click(object sender, RoutedEventArgs e)
     {
-        _windowViewModel.ClearSelection();
-        _windowViewModel.StatusText = Loc.T("Main.Status.NoneChecked");
+        if (!IsBatchMode && sender is FrameworkElement row) ToggleItem(row.DataContext);
     }
 
-    private void WindowHideSelected_Click(object sender, RoutedEventArgs e)
-        => _windowViewModel.ApplySelected();
-
-    private void WindowRestoreSelected_Click(object sender, RoutedEventArgs e)
-        => _windowViewModel.RestoreSelected();
-
-    private void WindowHideAll_Click(object sender, RoutedEventArgs e)
+    private void ToggleItem(object item)
     {
-        var result = System.Windows.MessageBox.Show(this,
-            Loc.T("Main.Confirm.HideAllWindows.Text"),
-            Loc.T("Main.Confirm.HideAllTray.Title"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
+        if (item is TrayIconItem tray) _trayViewModel.ToggleItem(tray);
+        else if (item is WindowItem window) _windowViewModel.ToggleItem(window);
+    }
 
-        if (result == System.Windows.MessageBoxResult.Yes)
+    private void RowCheckBox_Click(object sender, RoutedEventArgs e)
+    {
+        // CheckBox 已通过 TwoWay 更新条目；窗口列表没有托盘项的勾选监听。
+        if (_showingWindowSection) _windowViewModel.UpdateCounters();
+    }
+
+    private void Row_Click(object sender, MouseButtonEventArgs e)
+    {
+        // Button 和 CheckBox 会消费自己的鼠标事件；行只处理其余区域。
+        if (sender is not FrameworkElement { DataContext: TrayIconItem or WindowItem } row) return;
+        var item = row.DataContext;
+        e.Handled = true;
+
+        if (e.ClickCount == 1)
         {
-            _windowViewModel.HideAllWindows();
+            _firstClickItem = item;
+            if (!IsBatchMode) return;
+
+            // 首击立即生效，紧接着按“隐藏所选”时不会漏掉最后一项。
+            _wasSelected = item is TrayIconItem tray ? tray.IsSelected : ((WindowItem)item).IsSelected;
+            SetSelected(item, !_wasSelected);
+        }
+        else if (e.ClickCount == 2 && ReferenceEquals(item, _firstClickItem))
+        {
+            _firstClickItem = null;
+            // 旧图标恢复时可能处理新的输入，先撤销首击的勾选，避免覆盖后续操作。
+            if (IsBatchMode) SetSelected(item, _wasSelected);
+            ToggleItem(item);
         }
     }
 
-    private void WindowRestoreAll_Click(object sender, RoutedEventArgs e)
-        => _windowViewModel.RestoreAllWindows();
+    private void SetSelected(object item, bool selected)
+    {
+        if (item is TrayIconItem tray) tray.IsSelected = selected;
+        else if (item is WindowItem window)
+        {
+            window.IsSelected = selected;
+            _windowViewModel.UpdateCounters();
+        }
+    }
 
     // ---------------------------------------------------------------- 设置
 
@@ -374,17 +306,45 @@ public partial class MainWindow : Window
 
     private void OpenSettings_Click(object sender, RoutedEventArgs e)
     {
-        if (_settingsWindow is { IsLoaded: true })
+        if (_settingsWindow is null)
         {
-            _settingsWindow.Activate();
-            return;
+            _settingsWindow = new SettingsWindow(_trayViewModel, this) { Owner = this };
+            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 
-        _settingsWindow = new SettingsWindow(_trayViewModel, this)
-        {
-            Owner = this
-        };
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
-        _settingsWindow.Show();
+        if (SettingsButton.DataContext is UpdateViewModel { ShowBadge: true }) _settingsWindow.ShowUpdates();
+        if (_settingsWindow.IsLoaded) _settingsWindow.Activate();
+        else _settingsWindow.Show();
+    }
+}
+
+/// <summary>状态栏保留操作结果的空间。快捷键整行放不下时，切换到带完整提示的摘要。</summary>
+internal sealed class FooterPanel : System.Windows.Controls.Panel
+{
+    private const double MinimumStatusWidth = 224;
+
+    protected override Size MeasureOverride(Size available)
+    {
+        var status = InternalChildren[0];
+        var shortcuts = InternalChildren[1];
+        var summary = InternalChildren[2];
+        shortcuts.Measure(new Size(double.PositiveInfinity, available.Height));
+        var fits = shortcuts.DesiredSize.Width + MinimumStatusWidth <= available.Width;
+        shortcuts.Visibility = fits ? Visibility.Visible : Visibility.Hidden;
+        summary.Visibility = fits ? Visibility.Collapsed : Visibility.Visible;
+        if (!fits) summary.Measure(available);
+        var hint = fits ? shortcuts : summary;
+        status.Measure(new Size(Math.Max(0, available.Width - hint.DesiredSize.Width), available.Height));
+        return new Size(status.DesiredSize.Width + hint.DesiredSize.Width,
+            Math.Max(status.DesiredSize.Height, hint.DesiredSize.Height));
+    }
+
+    protected override Size ArrangeOverride(Size size)
+    {
+        var hint = InternalChildren[1].Visibility == Visibility.Visible ? InternalChildren[1] : InternalChildren[2];
+        var left = Math.Max(0, size.Width - hint.DesiredSize.Width);
+        InternalChildren[0].Arrange(new Rect(0, 0, left, size.Height));
+        hint.Arrange(new Rect(left, 0, hint.DesiredSize.Width, size.Height));
+        return size;
     }
 }

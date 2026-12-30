@@ -17,3 +17,7 @@ build/
 Thumbs.db
 .DS_Store
 Desktop.ini
+
+# 本地签名材料与更新暂存
+*.private.dpapi
+.TrayHider-update-*/

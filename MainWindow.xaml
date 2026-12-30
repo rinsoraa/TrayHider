@@ -17,503 +17,327 @@
         WindowStyle="None"
         AllowsTransparency="False">
 
-    <Border Background="{DynamicResource App.Background}">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
+    <Window.Resources>
+        <!-- 无法从目标程序提取图标时，共用一个矢量占位图。 -->
+        <DrawingImage x:Key="MissingAppIcon">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="#8096AD" Geometry="M3,1 H21 Q23,1 23,3 V21 Q23,23 21,23 H3 Q1,23 1,21 V3 Q1,1 3,1Z" />
+                    <GeometryDrawing Brush="#F2F6FB" Geometry="M3,7 H21 V20 Q21,21 20,21 H4 Q3,21 3,20Z M4,3 H6 V5 H4Z M8,3 H10 V5 H8Z" />
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+        <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource StandardButton}">
+            <Setter Property="Padding" Value="13,6" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="34" />
+        </Style>
+        <Style x:Key="PrimaryToolButton" TargetType="Button" BasedOn="{StaticResource AccentButton}">
+            <Setter Property="Padding" Value="15,6" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="MinHeight" Value="34" />
+        </Style>
+        <Style x:Key="SelectionButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
+            <Setter Property="Padding" Value="10,6" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding SelectedCount}" Value="0">
+                    <Setter Property="IsEnabled" Value="False" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="TextButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
+            <Setter Property="Padding" Value="9,6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" CornerRadius="6" Background="Transparent" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource App.ControlFillHover}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource App.ControlFillPressed}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
-            <!-- ==================================================== 自定义标题栏 -->
-            <Grid Grid.Row="0" Height="48" Background="Transparent"
-                  MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" Orientation="Horizontal"
-                            Margin="16,0,0,0" VerticalAlignment="Center">
-                    <Border Width="20" Height="20" CornerRadius="5"
-                            Background="{DynamicResource App.Accent}"
-                            VerticalAlignment="Center">
-                        <TextBlock Text="&#xE7B3;" FontFamily="Segoe MDL2 Assets"
-                                   FontSize="11"
-                                   Foreground="{DynamicResource App.AccentText}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.AppName]}"
-                               Margin="10,0,0,0"
-                               FontSize="{DynamicResource App.FontSize.Caption}"
-                               VerticalAlignment="Center"
-                               Foreground="{DynamicResource App.TextSecondary}" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal"
-                            VerticalAlignment="Top" Margin="0,6,8,0">
-                    <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButtonBase}"
-                            Click="Minimize_Click" ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.Minimize]}">
-                        <TextBlock Text="&#xE921;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
-                    </Button>
-                    <Button x:Name="CloseButton" Style="{StaticResource CaptionCloseButton}"
-                            Click="Close_Click" ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.CloseToTray]}">
-                        <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
-                    </Button>
-                </StackPanel>
-            </Grid>
-
-            <!-- ==================================================== 主体 -->
-            <Grid Grid.Row="1" Margin="28,8,28,24">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <!-- 分区切换（用现有按钮拼成分段切换效果） + 设置 -->
-                <Grid Grid.Row="0" Margin="0,0,0,16">
+        <!-- 两个分区共用同一行模板。只显示一种操作入口，复用时由当前条目的绑定更新。 -->
+        <DataTemplate x:Key="ItemRow">
+            <Border x:Name="Row" Margin="2,1" Padding="12,9" Background="Transparent" CornerRadius="6"
+                    MouseLeftButtonDown="Row_Click">
+                <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0" Orientation="Horizontal">
-                        <Button x:Name="TraySectionButton"
-                                Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tray]}"
-                                Style="{StaticResource AccentButton}"
-                                Click="TraySection_Click" />
-                        <Button x:Name="WindowSectionButton"
-                                Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Window]}"
-                                Style="{StaticResource StandardButton}"
-                                Click="WindowSection_Click"
-                                Margin="8,0,0,0" />
+                    <CheckBox x:Name="RowCheckBox" Style="{StaticResource ListCheckBox}"
+                              IsChecked="{Binding IsSelected, Mode=TwoWay}" Click="RowCheckBox_Click"
+                              AutomationProperties.Name="{Binding DisplayName}"
+                              Visibility="Collapsed" Margin="0,0,14,0" />
+                    <Image Grid.Column="1" Source="{Binding Icon, TargetNullValue={StaticResource MissingAppIcon}}" Width="26" Height="26"
+                           RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,14,0" />
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding DisplayName}" />
+                        <TextBlock Text="{Binding SubTitle}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                                   FontSize="12" Foreground="{DynamicResource App.TextSecondary}" />
                     </StackPanel>
-
-                    <Button Grid.Column="2"
-                            x:Name="SettingsButton"
-                            Style="{StaticResource StandardButton}"
-                            Click="OpenSettings_Click">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets"
-                                       FontSize="12" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Settings]}" Margin="8,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
-
-                <!-- ==================== 分区一：托盘图标 ==================== -->
-                <Grid x:Name="TrayPanel" Grid.Row="1">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- 顶部标题与说明 -->
-                    <StackPanel Grid.Row="0" Margin="2,0,2,18">
-                        <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tray]}"
-                                   FontSize="{DynamicResource App.FontSize.Title}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource App.TextPrimary}" />
-                        <TextBlock Margin="0,6,0,0"
-                                   Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tray.Hint]}"
-                                   TextWrapping="Wrap"
-                                   FontSize="{DynamicResource App.FontSize.Caption}"
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{DynamicResource App.TextTertiary}" Margin="0,0,7,0" />
+                        <TextBlock x:Name="StateText" Text="{Binding StateText}" FontSize="12"
                                    Foreground="{DynamicResource App.TextSecondary}" />
                     </StackPanel>
-
-                    <!-- 操作工具条 -->
-                    <Border Grid.Row="1"
-                            Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="14,12"
-                            Margin="0,0,0,14">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <WrapPanel Grid.Column="0" Orientation="Horizontal">
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.SelectAll]}" Style="{StaticResource StandardButton}"
-                                        Click="SelectAll_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.Invert]}" Style="{StaticResource StandardButton}"
-                                        Click="Invert_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.SelectNone]}" Style="{StaticResource StandardButton}"
-                                        Click="ClearSelection_Click" />
-                            </WrapPanel>
-
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding SelectionSummary}"
-                                       TextTrimming="CharacterEllipsis"
-                                       ToolTip="{Binding SelectionSummary}"
-                                       Margin="8,0"
-                                       VerticalAlignment="Center"
-                                       HorizontalAlignment="Center"
-                                       FontSize="{DynamicResource App.FontSize.Caption}"
-                                       Foreground="{DynamicResource App.TextSecondary}" />
-
-                            <StackPanel Grid.Column="2" Orientation="Horizontal">
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.ShowAll]}" Style="{StaticResource StandardButton}"
-                                        Click="ShowAll_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.ShowSelected]}" Style="{StaticResource StandardButton}"
-                                        Click="ShowSelected_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.HideAll]}" Style="{StaticResource StandardButton}"
-                                        Click="HideAll_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.HideSelected]}" Style="{StaticResource AccentButton}"
-                                        Click="HideSelected_Click" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <!-- 图标列表 -->
-                    <Border Grid.Row="2"
-                            Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="4">
-                        <Grid>
-                            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled"
-                                          Padding="0">
-                                <ItemsControl x:Name="IconList" ItemsSource="{Binding Icons}">
-                                    <ItemsControl.Template>
-                                        <ControlTemplate TargetType="ItemsControl">
-                                            <ItemsPresenter />
-                                        </ControlTemplate>
-                                    </ItemsControl.Template>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border x:Name="Row"
-                                                    CornerRadius="6"
-                                                    Padding="12,10"
-                                                    Margin="3,2"
-                                                    Background="Transparent"
-                                                    MouseLeftButtonDown="Row_Click"
-                                                    ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.TrayRow]}">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-
-                                                    <CheckBox Grid.Column="0"
-                                                              Style="{StaticResource ListCheckBox}"
-                                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                              VerticalAlignment="Center"
-                                                              Margin="2,0,12,0" />
-
-                                                    <Border Grid.Column="1"
-                                                            Width="28" Height="28"
-                                                            CornerRadius="6"
-                                                            Margin="0,0,12,0"
-                                                            VerticalAlignment="Center">
-                                                        <Image Source="{Binding Icon}"
-                                                               Width="24" Height="24"
-                                                               RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    </Border>
-
-                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding DisplayName}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   FontSize="{DynamicResource App.FontSize.Body}"
-                                                                   Foreground="{DynamicResource App.TextPrimary}" />
-                                                        <TextBlock Text="{Binding SubTitle}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   Margin="0,2,0,0"
-                                                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                                                   Foreground="{DynamicResource App.TextTertiary}" />
-                                                    </StackPanel>
-
-                                                    <Border Grid.Column="3"
-                                                            x:Name="StateBadge"
-                                                            CornerRadius="4"
-                                                            Padding="8,3"
-                                                            VerticalAlignment="Center"
-                                                            Background="{DynamicResource App.ControlFill}">
-                                                        <TextBlock x:Name="StateText"
-                                                                   Text="{Binding StateText}"
-                                                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                                                   Foreground="{DynamicResource App.TextSecondary}" />
-                                                    </Border>
-                                                </Grid>
-                                            </Border>
-
-                                            <DataTemplate.Triggers>
-                                                <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="Row" Property="Background"
-                                                            Value="{DynamicResource App.CardBackgroundHover}" />
-                                                </Trigger>
-                                                <DataTrigger Binding="{Binding IsHidden}" Value="True">
-                                                    <Setter TargetName="StateBadge" Property="Background"
-                                                            Value="{DynamicResource App.Accent}" />
-                                                    <Setter TargetName="StateText" Property="Foreground"
-                                                            Value="{DynamicResource App.AccentText}" />
-                                                </DataTrigger>
-                                            </DataTemplate.Triggers>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-
-                            <!-- 空状态 -->
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
-                                        Visibility="{Binding HasIcons, Converter={StaticResource BoolToVisibilityInverse}}">
-                                <TextBlock Text="&#xE7B3;" FontFamily="Segoe MDL2 Assets"
-                                           FontSize="28"
-                                           HorizontalAlignment="Center"
-                                           Foreground="{DynamicResource App.TextTertiary}" />
-                                <TextBlock Text="{Binding EmptyHint}"
-                                           Margin="0,10,0,0"
-                                           TextAlignment="Center"
-                                           FontSize="{DynamicResource App.FontSize.Caption}"
-                                           Foreground="{DynamicResource App.TextTertiary}" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <!-- 底部状态栏 -->
-                    <Grid Grid.Row="3" Margin="2,10,2,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse x:Name="StatusDot" Width="7" Height="7"
-                                     Fill="{DynamicResource App.Accent}" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding StatusText}"
-                                       Margin="8,0,0,0"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis"
-                                       FontSize="{DynamicResource App.FontSize.Caption}"
-                                       Foreground="{DynamicResource App.TextSecondary}" />
-                        </StackPanel>
-
-                        <TextBlock Grid.Column="1"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"
-                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                   Foreground="{DynamicResource App.TextTertiary}">
-                            <!-- 注意：Run.Text 默认 TwoWay 绑定，绑定只读属性必须显式 Mode=OneWay，
-                                 否则窗口 Show 时抛 InvalidOperationException 直接崩掉整个程序。 -->
-                            <Run Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.ShortcutPrefix], Mode=OneWay}" /><Run Text="{Binding HotkeyText, Mode=OneWay}" />
-                        </TextBlock>
-                    </Grid>
+                    <Button Grid.Column="4" x:Name="RowActionButton" Style="{StaticResource ToolButton}"
+                            Content="{Binding ActionText}" Width="80" MinHeight="30" Padding="8,4"
+                            Margin="20,0,0,0" VerticalAlignment="Center"
+                            AutomationProperties.HelpText="{Binding DisplayName}"
+                            PreviewMouseLeftButtonDown="RowAction_PreviewMouseLeftButtonDown" Click="RowAction_Click" />
                 </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource App.ListHover}" />
+                </Trigger>
+                <DataTrigger Binding="{Binding IsHidden}" Value="True">
+                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource App.Accent}" />
+                    <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource App.Accent}" />
+                    <Setter TargetName="RowActionButton" Property="Foreground" Value="{DynamicResource App.Accent}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsBatchMode, RelativeSource={RelativeSource AncestorType=local:MainWindow}}" Value="True">
+                    <Setter TargetName="RowCheckBox" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="RowActionButton" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Row" Property="ToolTip" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.BatchRow]}" />
+                </DataTrigger>
+                <Trigger SourceName="RowCheckBox" Property="IsChecked" Value="True">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource App.ListSelected}" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
 
-                <!-- ==================== 分区二：窗口 ==================== -->
-                <Grid x:Name="WindowPanel" Grid.Row="1" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <!-- 顶部标题与说明 -->
-                    <StackPanel Grid.Row="0" Margin="2,0,2,18">
-                        <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Window]}"
-                                   FontSize="{DynamicResource App.FontSize.Title}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource App.TextPrimary}" />
-                        <TextBlock Margin="0,6,0,0"
-                                   Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Window.Hint]}"
-                                   TextWrapping="Wrap"
-                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                   Foreground="{DynamicResource App.TextSecondary}" />
-                    </StackPanel>
-
-                    <!-- 操作工具条 -->
-                    <Border Grid.Row="1"
-                            Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="14,12"
-                            Margin="0,0,0,14">
+        <!-- ScrollViewer 必须在模板内，才能把可视范围交给 VirtualizingStackPanel。 -->
+        <Style x:Key="ItemList" TargetType="ItemsControl">
+            <Setter Property="ItemTemplate" Value="{StaticResource ItemRow}" />
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+            <Setter Property="VirtualizingPanel.CacheLengthUnit" Value="Item" />
+            <Setter Property="VirtualizingPanel.CacheLength" Value="1" />
+            <Setter Property="ItemsPanel">
+                <Setter.Value>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                    </ItemsPanelTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ItemsControl">
                         <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <WrapPanel Grid.Column="0" Orientation="Horizontal">
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.SelectAll]}" Style="{StaticResource StandardButton}"
-                                        Click="WindowSelectAll_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.Invert]}" Style="{StaticResource StandardButton}"
-                                        Click="WindowInvert_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.SelectNone]}" Style="{StaticResource StandardButton}"
-                                        Click="WindowClearSelection_Click" />
-                            </WrapPanel>
-
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding SelectionSummary}"
-                                       TextTrimming="CharacterEllipsis"
-                                       ToolTip="{Binding SelectionSummary}"
-                                       Margin="8,0"
-                                       VerticalAlignment="Center"
-                                       HorizontalAlignment="Center"
-                                       FontSize="{DynamicResource App.FontSize.Caption}"
-                                       Foreground="{DynamicResource App.TextSecondary}" />
-
-                            <StackPanel Grid.Column="2" Orientation="Horizontal">
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.RestoreAll]}" Style="{StaticResource StandardButton}"
-                                        Click="WindowRestoreAll_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.RestoreSelected]}" Style="{StaticResource StandardButton}"
-                                        Click="WindowRestoreSelected_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.HideAll]}" Style="{StaticResource StandardButton}"
-                                        Click="WindowHideAll_Click" Margin="0,0,8,0" />
-                                <Button Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.HideSelected]}" Style="{StaticResource AccentButton}"
-                                        Click="WindowHideSelected_Click" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <!-- 窗口列表 -->
-                    <Border Grid.Row="2"
-                            Background="{DynamicResource App.CardBackground}"
-                            BorderBrush="{DynamicResource App.Border}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="4">
-                        <Grid>
-                            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled"
-                                          Padding="0">
-                                <ItemsControl x:Name="WindowList" ItemsSource="{Binding Windows}">
-                                    <ItemsControl.Template>
-                                        <ControlTemplate TargetType="ItemsControl">
-                                            <ItemsPresenter />
-                                        </ControlTemplate>
-                                    </ItemsControl.Template>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border x:Name="WindowRow"
-                                                    CornerRadius="6"
-                                                    Padding="12,10"
-                                                    Margin="3,2"
-                                                    Background="Transparent"
-                                                    MouseLeftButtonDown="WindowRow_Click"
-                                                    ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.WindowRow]}">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-
-                                                    <CheckBox Grid.Column="0"
-                                                              Style="{StaticResource ListCheckBox}"
-                                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                              VerticalAlignment="Center"
-                                                              Margin="2,0,12,0" />
-
-                                                    <Border Grid.Column="1"
-                                                            Width="28" Height="28"
-                                                            CornerRadius="6"
-                                                            Margin="0,0,12,0"
-                                                            VerticalAlignment="Center">
-                                                        <Image Source="{Binding Icon}"
-                                                               Width="24" Height="24"
-                                                               RenderOptions.BitmapScalingMode="HighQuality" />
-                                                    </Border>
-
-                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Title}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   FontSize="{DynamicResource App.FontSize.Body}"
-                                                                   Foreground="{DynamicResource App.TextPrimary}" />
-                                                        <TextBlock Text="{Binding SubTitle}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   Margin="0,2,0,0"
-                                                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                                                   Foreground="{DynamicResource App.TextTertiary}" />
-                                                    </StackPanel>
-
-                                                    <Border Grid.Column="3"
-                                                            x:Name="WindowStateBadge"
-                                                            CornerRadius="4"
-                                                            Padding="8,3"
-                                                            VerticalAlignment="Center"
-                                                            Background="{DynamicResource App.ControlFill}">
-                                                        <TextBlock x:Name="WindowStateText"
-                                                                   Text="{Binding StateText}"
-                                                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                                                   Foreground="{DynamicResource App.TextSecondary}" />
-                                                    </Border>
-                                                </Grid>
-                                            </Border>
-
-                                            <DataTemplate.Triggers>
-                                                <Trigger SourceName="WindowRow" Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="WindowRow" Property="Background"
-                                                            Value="{DynamicResource App.CardBackgroundHover}" />
-                                                </Trigger>
-                                                <DataTrigger Binding="{Binding IsHidden}" Value="True">
-                                                    <Setter TargetName="WindowStateBadge" Property="Background"
-                                                            Value="{DynamicResource App.Accent}" />
-                                                    <Setter TargetName="WindowStateText" Property="Foreground"
-                                                            Value="{DynamicResource App.AccentText}" />
-                                                </DataTrigger>
-                                            </DataTemplate.Triggers>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                            <ScrollViewer x:Name="ListScroller" CanContentScroll="True" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                <ScrollViewer.Resources>
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimScrollBar}" />
+                                </ScrollViewer.Resources>
+                                <ItemsPresenter />
                             </ScrollViewer>
-
-                            <!-- 空状态 -->
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
-                                        Visibility="{Binding HasWindows, Converter={StaticResource BoolToVisibilityInverse}}">
-                                <TextBlock Text="&#xE737;" FontFamily="Segoe MDL2 Assets"
-                                           FontSize="28"
-                                           HorizontalAlignment="Center"
-                                           Foreground="{DynamicResource App.TextTertiary}" />
-                                <TextBlock Text="{Binding EmptyHint}"
-                                           Margin="0,10,0,0"
-                                           TextAlignment="Center"
-                                           FontSize="{DynamicResource App.FontSize.Caption}"
-                                           Foreground="{DynamicResource App.TextTertiary}" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <!-- 底部状态栏 -->
-                    <Grid Grid.Row="3" Margin="2,10,2,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse x:Name="WindowStatusDot" Width="7" Height="7"
-                                     Fill="{DynamicResource App.Accent}" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding StatusText}"
-                                       Margin="8,0,0,0"
-                                       VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis"
-                                       FontSize="{DynamicResource App.FontSize.Caption}"
+                            <TextBlock x:Name="EmptyMessage" Visibility="Collapsed" Text="{Binding EmptyHint}"
+                                       TextAlignment="Center" TextWrapping="Wrap" Margin="24" VerticalAlignment="Center"
                                        Foreground="{DynamicResource App.TextSecondary}" />
-                        </StackPanel>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="HasItems" Value="False">
+                                <Setter TargetName="EmptyMessage" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
 
-                        <TextBlock Grid.Column="1"
-                                   Text="{Binding HotkeyHintText}"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"
-                                   FontSize="{DynamicResource App.FontSize.Caption}"
-                                   Foreground="{DynamicResource App.TextTertiary}" />
-                    </Grid>
-                </Grid>
-            </Grid>
+    <Grid Background="{DynamicResource App.Background}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="42" />
+        </Grid.RowDefinitions>
+
+        <Grid Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+            <StackPanel Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                <Image Width="20" Height="20" Source="/TrayHider;component/Assets/app.png" RenderOptions.BitmapScalingMode="HighQuality" />
+                <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.AppName]}"
+                           FontSize="12" VerticalAlignment="Center" Margin="9,0,0,0" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,6,0">
+                <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButtonBase}" Click="Minimize_Click"
+                        ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.Minimize]}"
+                        AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                    <TextBlock Text="&#xE921;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                </Button>
+                <Button x:Name="CloseButton" Style="{StaticResource CaptionCloseButton}" Click="Close_Click"
+                        ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.CloseToTray]}"
+                        AutomationProperties.Name="{Binding RelativeSource={RelativeSource Self}, Path=ToolTip}">
+                    <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="10" />
+                </Button>
+            </StackPanel>
         </Grid>
-    </Border>
+
+        <Grid Grid.Row="1" Margin="24,2,24,0">
+            <Border Height="1" VerticalAlignment="Bottom" Background="{DynamicResource App.Border}" />
+            <StackPanel Orientation="Horizontal" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Cycle">
+                <RadioButton x:Name="TraySectionButton" Style="{StaticResource SectionTab}" GroupName="Section"
+                             Checked="TraySection_Checked" Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tray]}" />
+                <RadioButton x:Name="WindowSectionButton" Style="{StaticResource SectionTab}" GroupName="Section" Margin="26,0,0,0"
+                             Checked="WindowSection_Checked" Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Window]}" />
+            </StackPanel>
+            <Button x:Name="SettingsButton" Click="OpenSettings_Click"
+                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,5"
+                    AutomationProperties.Name="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Settings]}">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource TextButton}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowBadge}" Value="True">
+                                <Setter Property="ToolTip" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Available]}" />
+                                <Setter Property="AutomationProperties.HelpText" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Updates.Available]}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Settings]}" Margin="7,0,0,0" />
+                    <Ellipse x:Name="UpdateBadge" Fill="{DynamicResource App.Accent}" Width="7" Height="7" Margin="7,0,0,0"
+                             Visibility="{Binding ShowBadge, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <Grid x:Name="NormalBar" Grid.Row="2" Margin="24,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" Margin="2,0,12,0"
+                       Foreground="{DynamicResource App.TextSecondary}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Text" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tray.Hint]}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsChecked, ElementName=WindowSectionButton}" Value="True">
+                                <Setter Property="Text" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Window.Hint]}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="ShowAllButton" Click="ShowAll_Click">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource ToolButton}">
+                            <Setter Property="Content" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.ShowAll]}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChecked, ElementName=WindowSectionButton}" Value="True">
+                                    <Setter Property="Content" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.RestoreAll]}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="HideAllButton" Click="HideAll_Click" Style="{StaticResource ToolButton}" Margin="8,0,0,0"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.HideAll]}" />
+                <Button x:Name="BatchButton" Click="Batch_Click" Style="{StaticResource PrimaryToolButton}" Margin="12,0,0,0"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Batch]}" />
+            </StackPanel>
+        </Grid>
+
+        <Grid x:Name="BatchBar" Grid.Row="2" Margin="24,12" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="SelectAllButton" Style="{StaticResource TextButton}" Click="SelectAll_Click"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.SelectAll]}" />
+                <Button x:Name="InvertButton" Style="{StaticResource TextButton}" Click="Invert_Click"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.Invert]}" />
+                <Button x:Name="ClearSelectionButton" Style="{StaticResource TextButton}" Click="ClearSelection_Click"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.SelectNone]}" />
+                <Border Width="1" Height="16" Margin="8,0" Background="{DynamicResource App.Border}" />
+            </StackPanel>
+            <TextBlock x:Name="SelectionSummary" Text="{Binding SelectionSummary}" Grid.Column="1" Margin="4,0,8,0"
+                       VerticalAlignment="Center" Foreground="{DynamicResource App.Accent}" FontSize="13"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding SelectionSummary}" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <Button x:Name="ShowSelectedButton" Click="ShowSelected_Click">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource SelectionButton}">
+                            <Setter Property="Content" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.ShowSelected]}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsChecked, ElementName=WindowSectionButton}" Value="True">
+                                    <Setter Property="Content" Value="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.RestoreSelected]}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="HideSelectedButton" Style="{StaticResource SelectionButton}" Margin="8,0,0,0" Click="HideSelected_Click"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.HideSelected]}" />
+                <Button x:Name="DoneButton" Style="{StaticResource PrimaryToolButton}" Margin="12,0,0,0" Click="Done_Click"
+                        Content="{Binding Source={x:Static services:Loc.Instance}, Path=[Common.Done]}"
+                        ToolTip="{Binding Source={x:Static services:Loc.Instance}, Path=[Main.Tooltip.Done]}" />
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="3" Margin="24,0" Padding="4" Background="{DynamicResource App.ListBackground}"
+                BorderBrush="{DynamicResource App.Border}" BorderThickness="1" CornerRadius="10">
+            <Grid>
+                <ItemsControl x:Name="IconList" Style="{StaticResource ItemList}" ItemsSource="{Binding Icons}" />
+                <ItemsControl x:Name="WindowList" Style="{StaticResource ItemList}" ItemsSource="{Binding Windows}" Visibility="Collapsed" />
+            </Grid>
+        </Border>
+
+        <local:FooterPanel Grid.Row="4" Margin="26,0" TextElement.FontSize="12"
+                           TextElement.Foreground="{DynamicResource App.TextSecondary}">
+            <DockPanel VerticalAlignment="Center">
+                <Ellipse Width="7" Height="7" Fill="{DynamicResource App.Accent}" Margin="0,0,8,0" />
+                <TextBlock x:Name="StatusLabel" Text="{Binding StatusText}" ToolTip="{Binding StatusText}"
+                           TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <ItemsControl x:Name="ShortcutList" DataContext="{Binding Shortcuts}" VerticalAlignment="Center"
+                          ItemsSource="{Binding Items}" ToolTip="{Binding Details}" Background="Transparent"
+                          Foreground="{DynamicResource App.TextSecondary}" FontSize="12">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                            <TextBlock VerticalAlignment="Center" Text="{Binding Label}" />
+                            <Border Padding="5,2" Margin="6,0,0,0" CornerRadius="4"
+                                    Background="{DynamicResource App.ListBackground}"
+                                    BorderBrush="{DynamicResource App.Border}" BorderThickness="1">
+                                <TextBlock Text="{Binding Keys}" Foreground="{DynamicResource App.TextPrimary}" />
+                            </Border>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock x:Name="ShortcutSummary" DataContext="{Binding DataContext, ElementName=ShortcutList}"
+                       VerticalAlignment="Center" Margin="14,0,0,0" Text="{Binding Summary}"
+                       ToolTip="{Binding Details}" />
+        </local:FooterPanel>
+    </Grid>
 </Window>

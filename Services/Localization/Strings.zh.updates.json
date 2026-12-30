@@ -1,0 +1,16 @@
+{
+  "Updates.Title": "软件更新",
+  "Updates.Current": "当前版本",
+  "Updates.Check": "检查更新",
+  "Updates.Available": "发现新版本",
+  "Updates.ReleaseNotes": "更新说明",
+  "Updates.Download": "下载更新",
+  "Updates.Install": "重启并更新",
+  "Updates.Skip": "跳过此版本",
+  "Updates.Later": "稍后再说",
+  "Updates.HiddenWindows": "仍有窗口隐藏在托盘中。请在恢复或关闭这些窗口后，再点击「重启并更新」。",
+  "Updates.AutoCheck": "自动检查更新",
+  "Updates.AutoCheckHint": "有新版本时在「设置」旁显示蓝点，下载和安装都需你确认。",
+  "Updates.Prerelease": "接收测试版",
+  "Updates.PrereleaseHint": "检查更新时也包括测试版，部分功能可能不稳定。"
+}

@@ -106,7 +106,11 @@ public sealed class TrayIconItem : INotifyPropertyChanged
         get => _isHidden;
         set
         {
-            if (_isHidden != value) { _isHidden = value; OnPropertyChanged(); OnPropertyChanged(nameof(StateText)); }
+            if (_isHidden == value) return;
+            _isHidden = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(StateText));
+            OnPropertyChanged(nameof(ActionText));
         }
     }
 
@@ -147,6 +151,8 @@ public sealed class TrayIconItem : INotifyPropertyChanged
         ? CoreText.T("Core.State.Hidden")
         : _callbackDegraded ? CoreText.T("Core.State.Degraded") : CoreText.T("Core.State.Visible");
 
+    public string ActionText => CoreText.T(IsHidden ? "Common.Show" : "Common.Hide");
+
     public string SubTitle
     {
         get
@@ -161,6 +167,7 @@ public sealed class TrayIconItem : INotifyPropertyChanged
     internal void RaiseLocalizedChanged()
     {
         OnPropertyChanged(nameof(StateText));
+        OnPropertyChanged(nameof(ActionText));
         OnPropertyChanged(nameof(SubTitle));
     }
 

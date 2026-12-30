@@ -67,7 +67,7 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
     if ($p.HasExited) { break }
     $proc = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
-    if ($proc -and $proc.MainWindowTitle -eq '托盘图标管家' -and [SmokeWindow]::IsWpf($proc.MainWindowHandle)) { $windowSeen = $true }
+    if ($proc -and $proc.MainWindowTitle -in @('托盘图标管家', 'TrayHider') -and [SmokeWindow]::IsWpf($proc.MainWindowHandle)) { $windowSeen = $true }
 }
 
 if ($p.HasExited) {

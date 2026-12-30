@@ -1,6 +1,6 @@
 {
   "App.Title": "TrayHider",
-  "App.AlreadyRunning": "TrayHider is already running (possibly an older version).\n\n· If its icon is in the notification area: right-click → Exit, then start the new version again;\n· If the icon is hidden: use the global hotkey to show the main window, exit from Settings, then start the new version.",
+  "App.AlreadyRunning": "TrayHider is already running.\n\nRight-click its tray icon and choose Exit. If the icon is hidden, reopen the running copy or use your configured shortcut and exit from Settings. Then start the new version.",
   "App.Menu.OpenMain": "Open main window",
   "App.Menu.HideAllTrayIcons": "Hide all tray icons",
   "App.Menu.ShowAllTrayIcons": "Show all tray icons",
@@ -13,7 +13,6 @@
   "App.Status.RestartElevated": "Restart as administrator requested",
   "App.Status.HotkeyFailed": "Failed to register hotkeys (taken by the system or another app): {0}. You can change them in Settings.",
   "App.Error.HotkeyNotReady": "The hotkey window is not ready yet.",
-  "App.Hotkey.UnavailableDefaults": "These default combinations are occupied and saved but will not trigger: {0}. Reassign them individually.",
   "App.Tray.Tooltip": "TrayHider",
   "App.RunOnce.ScheduleFail": "Failed to create the scheduled task: {0}",
   "App.RunOnce.ScheduleRemoved": "Scheduled re-apply task removed.",

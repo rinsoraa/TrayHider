@@ -42,7 +42,7 @@ public sealed class HotkeyBinding
     public int Modifiers { get; set; }
     public int VirtualKey { get; set; }
 
-    /// <summary>显式清空的绑定。缺少动作表示沿用默认值，(0,0) 则表示停用，重启不能补回。</summary>
+    /// <summary>未设置或已清空的绑定，启动时不向系统注册。</summary>
     [JsonIgnore]
     public bool IsUnassigned => Modifiers == 0 && VirtualKey == 0;
 
@@ -66,16 +66,6 @@ public sealed class HotkeyBinding
         parts.Add(key == Key.None ? HotkeyCatalog.UnassignedText : key.ToString());
         return string.Join(" + ", parts);
     }
-
-    /// <summary>各动作的默认快捷键。</summary>
-    public static Dictionary<string, HotkeyBinding> CreateDefaults() => new(StringComparer.Ordinal)
-    {
-        [HotkeyActions.ShowMain] = new() { Modifiers = 0x0002 | 0x0008, VirtualKey = 0x54 },          // Ctrl + Win + T
-        [HotkeyActions.ToggleHideWindow] = new() { Modifiers = 0x0002 | 0x0008, VirtualKey = 0x48 },  // Ctrl + Win + H
-        [HotkeyActions.HideAllWindows] = new() { Modifiers = 0x0002 | 0x0008, VirtualKey = 0x57 },    // Ctrl + Win + W
-        [HotkeyActions.RestoreAllWindows] = new() { Modifiers = 0x0002 | 0x0008, VirtualKey = 0x55 }, // Ctrl + Win + U
-        [HotkeyActions.ToggleTrayIcons] = new() { Modifiers = 0x0002 | 0x0008, VirtualKey = 0x49 }    // Ctrl + Win + I
-    };
 }
 
 /// <summary>
@@ -137,14 +127,14 @@ public sealed class AppConfig
     /// v1.2.0 起快捷键改为多动作表（<see cref="Hotkeys"/>），此字段仅用于读取旧配置并迁移，
     /// 保存时始终与 <see cref="HotkeyActions.ShowMain"/> 保持同步。
     /// </summary>
-    public int HotkeyModifiers { get; set; } = 0x0002 | 0x0008; // Ctrl + Win
+    public int HotkeyModifiers { get; set; }
 
     /// <summary>旧版字段：唤出主窗口快捷键的虚拟键码（同上，仅用于兼容旧配置）。</summary>
-    public int HotkeyVirtualKey { get; set; } = 0x54; // 'T'
+    public int HotkeyVirtualKey { get; set; }
 
     /// <summary>
     /// 全部全局快捷键，键为 <see cref="HotkeyActions"/> 中的动作名。
-    /// 缺失的动作会在 <see cref="Normalize"/> 中补默认值。
+    /// 新装和配置中缺失的动作均保持未设置。
     /// </summary>
     public Dictionary<string, HotkeyBinding> Hotkeys { get; set; } = new(StringComparer.Ordinal);
 
@@ -178,6 +168,13 @@ public sealed class AppConfig
     {
         "HipsTray", "nvcontainer", "NVDisplay.Container", "ACE-Tray", "WitchDrawer"
     };
+
+    // ---------------------------------------------------------------- 应用内更新
+
+    public bool AutoCheckUpdates { get; set; } = true;
+    public bool IncludePrereleaseUpdates { get; set; }
+    public long LastUpdateCheckUtc { get; set; }
+    public string? SkippedUpdateVersion { get; set; }
 
     // ---------------------------------------------------------------- 读写
 
@@ -216,9 +213,11 @@ public sealed class AppConfig
         return fresh;
     }
 
-    public void Save()
+    public void Save() => TrySave();
+
+    internal bool TrySave()
     {
-        if (_savePath is not { } path) return;
+        if (_savePath is not { } path) return false;
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -227,10 +226,12 @@ public sealed class AppConfig
             // 在同一目录完成替换。保存失败不截断原配置；保存成功仍能找回上一版。
             if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
             else File.Move(temp, path);
+            return true;
         }
         catch
         {
             // 文件不可写时保持原配置，不影响当前进程运行。
+            return false;
         }
         finally
         {
@@ -251,14 +252,12 @@ public sealed class AppConfig
         return JsonSerializer.Serialize(this, JsonOptions);
     }
 
-    /// <summary>取指定动作的快捷键（缺失时返回默认值，不会返回 null）。</summary>
+    /// <summary>取指定动作的快捷键，缺失时创建未设置的绑定。</summary>
     public HotkeyBinding GetHotkey(string action)
     {
         if (!Hotkeys.TryGetValue(action, out var binding) || binding == null)
         {
-            binding = HotkeyBinding.CreateDefaults().TryGetValue(action, out var fallback)
-                ? fallback
-                : new HotkeyBinding();
+            binding = new HotkeyBinding();
             Hotkeys[action] = binding;
         }
         return binding;
@@ -304,38 +303,22 @@ public sealed class AppConfig
             RebuildSeedRevision = 1;
         }
 
-        // ---- 快捷键：旧版单快捷键 → 多动作表（向后兼容，旧配置的自定义快捷键不会丢）----
-        var legacyModifiers = HotkeyModifiers & ~0x4000;
-        var legacyVirtualKey = HotkeyVirtualKey;
+        // 仅在动作表没有 ShowMain 时迁移旧版单快捷键，不能覆盖用户已清空的绑定。
         Hotkeys ??= new Dictionary<string, HotkeyBinding>(StringComparer.Ordinal);
-
-        var defaults = HotkeyBinding.CreateDefaults();
-        var hasLegacyCustom = (legacyModifiers, legacyVirtualKey) != (defaults[HotkeyActions.ShowMain].Modifiers,
-            defaults[HotkeyActions.ShowMain].VirtualKey);
-
         if (!Hotkeys.ContainsKey(HotkeyActions.ShowMain))
         {
-            if (hasLegacyCustom && legacyModifiers != 0 && legacyVirtualKey != 0)
+            Hotkeys[HotkeyActions.ShowMain] = new HotkeyBinding
             {
-                Hotkeys[HotkeyActions.ShowMain] = new HotkeyBinding
-                {
-                    Modifiers = legacyModifiers,
-                    VirtualKey = legacyVirtualKey
-                };
-            }
+                Modifiers = HotkeyModifiers,
+                VirtualKey = HotkeyVirtualKey
+            };
         }
 
         foreach (var action in HotkeyActions.All)
         {
-            if (!Hotkeys.TryGetValue(action, out var binding) || binding == null)
-            {
-                Hotkeys[action] = defaults[action];
-                continue;
-            }
-
-            // 清理非法值：去掉 MOD_NOREPEAT（由注册时统一追加）、无修饰键、键码为 0
-            binding.Modifiers &= ~0x4000;
-            if (!binding.IsUnassigned && !binding.IsValid) Hotkeys[action] = defaults[action];
+            var binding = GetHotkey(action);
+            binding.Modifiers &= ~0x4000; // MOD_NOREPEAT 由注册时统一追加。
+            if (!binding.IsUnassigned && !binding.IsValid) Hotkeys[action] = new HotkeyBinding();
         }
 
         SyncLegacyHotkeyFields();

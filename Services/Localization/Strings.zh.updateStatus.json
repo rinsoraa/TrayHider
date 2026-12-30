@@ -1,0 +1,21 @@
+{
+  "UpdateStatus.Idle": "可手动检查新版本。",
+  "UpdateStatus.Unsupported": "此构建未启用更新。请使用原名 TrayHider.exe 的签名发布包。",
+  "UpdateStatus.Checking": "正在检查更新…",
+  "UpdateStatus.Current": "已是最新版本。",
+  "UpdateStatus.Available": "可下载新版本。",
+  "UpdateStatus.Skipped": "已跳过此版本，手动检查可重新查看。",
+  "UpdateStatus.Later": "已暂停提醒，可随时下载。",
+  "UpdateStatus.ReadyLater": "本次运行期间保留下载包，可稍后重启更新。",
+  "UpdateStatus.Downloading": "正在下载并校验…",
+  "UpdateStatus.Ready": "下载完成，重启后生效。",
+  "UpdateStatus.Preparing": "正在准备重启…",
+  "UpdateStatus.Cancelled": "已取消下载。",
+  "UpdateStatus.Busy": "请等待当前操作完成后重试。",
+  "UpdateStatus.Access": "无法写入程序目录，请移到可写的文件夹后重试。",
+  "UpdateStatus.CheckFailed": "检查失败，请检查网络或稍后重试。",
+  "UpdateStatus.DownloadFailed": "下载失败，请检查网络和磁盘空间后重试。",
+  "UpdateStatus.Untrusted": "更新校验失败，已停止更新。",
+  "UpdateStatus.InstallFailed": "无法准备更新，当前版本未更改。请检查磁盘空间和目录权限。",
+  "UpdateStatus.Rollback": "新版本启动失败，已恢复原版本。"
+}
